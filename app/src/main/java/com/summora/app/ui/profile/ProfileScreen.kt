@@ -1,0 +1,687 @@
+package com.summora.app.ui.profile
+
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloatAsState
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.summora.core.model.AppTheme
+import com.summora.core.model.DownloadsPreference
+
+val ProfileBackgroundColor = Color(0xFF000000)
+val ProfileCardColor = Color(0xFF181818)
+val ProfilePrimaryText = Color(0xFFFFFFFF)
+val ProfileSecondaryText = Color(0xFFA9A9A9)
+val ProfileDividerColor = Color(0x14FFFFFF) // 8% White
+val ProfileBorderColor = Color(0x0AFFFFFF) // 4% White
+val ProfileIconMuted = Color(0xFFA9A9A9)
+val ProfileAccentColor = Color(0xFF7C5CFF)
+val ProfileDangerColor = Color(0xFFFF6B6B)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ProfileScreen(
+    onNavigateToLibrary: (Int) -> Unit = {},
+    onNavigateToLegal: (String) -> Unit = {},
+    onNavigateToSupport: () -> Unit = {},
+    onNavigateToAuth: () -> Unit = {},
+    viewModel: ProfileViewModel = androidx.hilt.navigation.compose.hiltViewModel()
+) {
+    val uiState by viewModel.uiState.collectAsState()
+    val context = LocalContext.current
+
+    var showLogoutDialog by remember { mutableStateOf(false) }
+    var showEditProfileSheet by remember { mutableStateOf(false) }
+    var showLanguageDialog by remember { mutableStateOf(false) }
+    var showThemeDialog by remember { mutableStateOf(false) }
+    var showDownloadsDialog by remember { mutableStateOf(false) }
+    var showInterestsSheet by remember { mutableStateOf(false) }
+    
+    val coroutineScope = rememberCoroutineScope()
+    var toastJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var showToast by remember { mutableStateOf(false) }
+    
+    val showComingSoonMessage: () -> Unit = {
+        toastJob?.cancel()
+        toastJob = coroutineScope.launch {
+            showToast = true
+            delay(1800)
+            showToast = false
+        }
+    }
+    
+    // Mock interests state for frontend
+    var selectedInterests by remember { mutableStateOf(setOf("Technology", "Business")) }
+
+    val user = uiState.user
+    val isGuest = user?.isAnonymous == true || user == null
+    val username = if (isGuest) "Guest" else user?.displayName?.takeIf { it.isNotBlank() } ?: "User Name"
+    val email = if (isGuest) "Sign in to save your library" else user?.email?.takeIf { it.isNotBlank() } ?: "user@example.com"
+    val firstInitial = if (isGuest) "G" else username.firstOrNull()?.toString()?.uppercase() ?: "U"
+
+    Scaffold(
+        contentWindowInsets = WindowInsets(0.dp),
+        containerColor = ProfileBackgroundColor
+    ) { paddingValues ->
+        Box(modifier = Modifier.fillMaxSize()) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(bottom = paddingValues.calculateBottomPadding())
+                    .statusBarsPadding(),
+                contentPadding = PaddingValues(top = 0.dp, bottom = 120.dp)
+            ) {
+                item {
+                Text(
+                    text = "Profile",
+                    style = MaterialTheme.typography.displayMedium,
+                    color = ProfilePrimaryText,
+                    modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 0.dp, bottom = 24.dp)
+                )
+            }
+
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp)
+                        .padding(bottom = 24.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(88.dp)
+                                .clip(CircleShape)
+                                .background(ProfileAccentColor),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = firstInitial,
+                                fontSize = 36.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                        }
+                        
+                        Spacer(modifier = Modifier.width(20.dp))
+                        
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = username,
+                                fontSize = 24.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = ProfilePrimaryText,
+                                lineHeight = 30.sp
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = email,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = ProfileSecondaryText
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "${uiState.followingCount} Following",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = ProfileSecondaryText
+                            )
+                        }
+                    }
+                    
+                    Spacer(modifier = Modifier.height(20.dp))
+                    
+                    if (isGuest) {
+                        Button(
+                            onClick = { 
+                                viewModel.signOut()
+                                onNavigateToAuth()
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp),
+                            shape = RoundedCornerShape(16.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color.White,
+                                contentColor = Color.Black
+                            )
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    painter = androidx.compose.ui.res.painterResource(id = com.summora.app.R.drawable.ic_google),
+                                    contentDescription = "Google Logo",
+                                    tint = Color.Unspecified,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Text("Continue with Google", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                            }
+                        }
+                    } else {
+                        Row {
+                            Surface(
+                                color = ProfileCardColor,
+                                shape = RoundedCornerShape(18.dp),
+                                modifier = Modifier
+                                    .height(36.dp)
+                                    .border(1.dp, ProfileBorderColor, RoundedCornerShape(18.dp))
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .clickable { showEditProfileSheet = true }
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "Edit Profile",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = ProfilePrimaryText
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp)
+                        .padding(bottom = 24.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    QuickActionCard(
+                        modifier = Modifier.weight(1f),
+                        icon = Icons.Default.BookmarkBorder,
+                        title = "Saved",
+                        count = uiState.savedCount.toString(),
+                        onClick = { onNavigateToLibrary(0) }
+                    )
+                    QuickActionCard(
+                        modifier = Modifier.weight(1f),
+                        icon = Icons.Default.PeopleOutline,
+                        title = "Following",
+                        count = uiState.followingCount.toString(),
+                        onClick = { onNavigateToLibrary(1) }
+                    )
+                    QuickActionCard(
+                        modifier = Modifier.weight(1f),
+                        icon = Icons.Default.History,
+                        title = "History",
+                        count = uiState.historyCount.toString(),
+                        onClick = { onNavigateToLibrary(2) }
+                    )
+                }
+            }
+
+            item {
+                ProfileSection(title = "Personalization") {
+                    ProfileRowItem(
+                        icon = Icons.Default.Language, 
+                        title = "Language", 
+                        value = uiState.preferences.language,
+                        onClick = { showLanguageDialog = true }
+                    )
+                    ProfileDivider()
+                    ProfileRowItem(
+                        icon = Icons.Default.Interests, 
+                        title = "Interests", 
+                        value = if (selectedInterests.isNotEmpty()) "${selectedInterests.size} Selected" else "Manage",
+                        onClick = { showInterestsSheet = true }
+                    )
+                    ProfileDivider()
+                    ProfileRowItem(
+                        icon = Icons.Default.Notifications, 
+                        title = "Notifications", 
+                        value = if (uiState.preferences.notificationsEnabled) "On" else "Off",
+                        onClick = { viewModel.updateNotificationsEnabled(!uiState.preferences.notificationsEnabled) }
+                    )
+                    ProfileDivider()
+                    ProfileRowItem(
+                        icon = Icons.Default.ColorLens, 
+                        title = "Appearance", 
+                        value = if (uiState.preferences.theme.name == "SYSTEM" || uiState.preferences.theme.name == "SYSTEM_DEFAULT") "Dark" else uiState.preferences.theme.name.lowercase().replaceFirstChar { it.uppercase() },
+                        onClick = { showThemeDialog = true }
+                    )
+                    ProfileDivider()
+                    ProfileRowItem(
+                        icon = Icons.Default.Download, 
+                        title = "Downloads", 
+                        value = when(uiState.preferences.downloadsPreference) {
+                            DownloadsPreference.WIFI_ONLY -> "Wi-Fi Only"
+                            DownloadsPreference.MOBILE_AND_WIFI -> "Mobile + Wi-Fi"
+                            DownloadsPreference.NEVER -> "Never"
+                        },
+                        onClick = { showDownloadsDialog = true }
+                    )
+                }
+            }
+
+            item {
+                ProfileSection(title = "Account") {
+                    ProfileRowItem(
+                        icon = Icons.Default.WorkspacePremium, 
+                        title = "Current Plan", 
+                        value = "Free",
+                        iconTint = ProfileAccentColor
+                    )
+                    ProfileDivider()
+                    ProfileRowItem(
+                        icon = Icons.Default.SupportAgent, 
+                        title = "Support & Feedback",
+                        onClick = { onNavigateToSupport() }
+                    )
+                    ProfileDivider()
+                    ProfileRowItem(
+                        icon = Icons.Default.PrivacyTip, 
+                        title = "Privacy Policy",
+                        onClick = { onNavigateToLegal("privacy_policy") }
+                    )
+                    ProfileDivider()
+                    ProfileRowItem(
+                        icon = Icons.Default.Description, 
+                        title = "Terms of Service",
+                        onClick = { onNavigateToLegal("terms_of_service") }
+                    )
+                    if (!isGuest) {
+                        ProfileDivider()
+                        ProfileRowItem(
+                            icon = Icons.AutoMirrored.Filled.Logout,
+                            title = "Log Out",
+                            textColor = ProfileDangerColor,
+                            iconTint = ProfileDangerColor,
+                            onClick = { showLogoutDialog = true }
+                        )
+                    }
+                }
+            }
+        }
+        
+        if (showLogoutDialog) {
+            AlertDialog(
+                onDismissRequest = { showLogoutDialog = false },
+                title = { Text("Log out?") },
+                text = { Text("You'll need to sign in again to access your saved podcasts, history, and preferences.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        viewModel.signOut()
+                        showLogoutDialog = false
+                    }) {
+                        Text("Log Out", color = ProfileDangerColor)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showLogoutDialog = false }) {
+                        Text("Cancel", color = ProfilePrimaryText)
+                    }
+                },
+                containerColor = ProfileCardColor,
+                titleContentColor = ProfilePrimaryText,
+                textContentColor = ProfileSecondaryText
+            )
+        }
+
+        if (showEditProfileSheet) {
+            EditProfileSheet(
+                initialName = username,
+                onDismiss = { showEditProfileSheet = false },
+                onSave = { newName -> viewModel.updateProfile(newName) }
+            )
+        }
+
+
+        if (showLanguageDialog) {
+            val options = listOf("English", "Spanish", "French", "German", "Japanese")
+            RadioDialog(
+                title = "Select Language",
+                options = options,
+                selectedOption = uiState.preferences.language,
+                onOptionSelected = { 
+                    showLanguageDialog = false
+                    showComingSoonMessage() 
+                },
+                onDismiss = { showLanguageDialog = false }
+            )
+        }
+
+        if (showThemeDialog) {
+            val options = AppTheme.values().map { it.name }
+            RadioDialog(
+                title = "Appearance",
+                options = options,
+                selectedOption = uiState.preferences.theme.name,
+                onOptionSelected = { 
+                    showThemeDialog = false
+                    showComingSoonMessage() 
+                },
+                onDismiss = { showThemeDialog = false }
+            )
+        }
+
+        if (showDownloadsDialog) {
+            val options = DownloadsPreference.values().map { it.name }
+            RadioDialog(
+                title = "Downloads Preference",
+                options = options,
+                selectedOption = uiState.preferences.downloadsPreference.name,
+                onOptionSelected = { 
+                    showDownloadsDialog = false
+                    showComingSoonMessage() 
+                },
+                onDismiss = { showDownloadsDialog = false }
+            )
+        }
+
+        if (showInterestsSheet) {
+            InterestsSheet(
+                initialInterests = selectedInterests,
+                onDismiss = { showInterestsSheet = false },
+                onSave = { interests -> 
+                    selectedInterests = interests
+                    showInterestsSheet = false 
+                }
+            )
+        }
+
+        AnimatedVisibility(
+            visible = showToast,
+            enter = fadeIn(tween(300)) + slideInVertically(tween(300), initialOffsetY = { it / 2 }),
+            exit = fadeOut(tween(300)) + slideOutVertically(tween(300), targetOffsetY = { it / 2 }),
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 100.dp)
+        ) {
+            Surface(
+                color = Color(0xFF1E1E1E),
+                shape = RoundedCornerShape(24.dp),
+                modifier = Modifier.padding(16.dp)
+            ) {
+                Text(
+                    text = "Coming soon.",
+                    color = Color.White,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                )
+            }
+        }
+    }
+}
+}
+
+@Composable
+fun QuickActionCard(
+    modifier: Modifier = Modifier,
+    icon: ImageVector,
+    title: String,
+    count: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        color = ProfileCardColor,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, ProfileBorderColor),
+        modifier = modifier
+            .height(88.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+            horizontalAlignment = Alignment.Start
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = title,
+                tint = ProfileIconMuted,
+                modifier = Modifier.size(24.dp)
+            )
+            Column {
+                Text(
+                    text = count,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = ProfilePrimaryText
+                )
+                Text(
+                    text = title,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = ProfileSecondaryText
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun ProfileSection(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 0.dp).padding(bottom = 24.dp)) {
+        Text(
+            text = title,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = ProfilePrimaryText,
+            modifier = Modifier.padding(bottom = 12.dp)
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(ProfileCardColor)
+                .border(1.dp, ProfileBorderColor, RoundedCornerShape(16.dp))
+        ) {
+            content()
+        }
+    }
+}
+
+@Composable
+fun ProfileRowItem(
+    icon: ImageVector,
+    title: String,
+    value: String? = null,
+    textColor: Color = ProfilePrimaryText,
+    iconTint: Color = ProfileIconMuted,
+    chevronRotation: Float = 0f,
+    onClick: () -> Unit = {}
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 60.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = iconTint,
+            modifier = Modifier.size(22.dp)
+        )
+        Spacer(modifier = Modifier.width(16.dp))
+        Text(
+            text = title,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Medium,
+            color = textColor,
+            modifier = Modifier.weight(1f)
+        )
+        if (value != null) {
+            Text(
+                text = value,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                color = ProfileSecondaryText,
+                modifier = Modifier.padding(end = 8.dp)
+            )
+        }
+        if (value == null) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.ArrowForwardIos,
+                contentDescription = null,
+                tint = ProfileIconMuted,
+                modifier = Modifier.size(16.dp).rotate(chevronRotation)
+            )
+        }
+    }
+}
+
+@Composable
+fun ProfileDivider() {
+    HorizontalDivider(
+        modifier = Modifier.padding(horizontal = 20.dp),
+        thickness = 1.dp,
+        color = ProfileDividerColor
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun InterestsSheet(
+    initialInterests: Set<String>,
+    onDismiss: () -> Unit,
+    onSave: (Set<String>) -> Unit
+) {
+    val availableTopics = listOf(
+        "Business", "Health & Fitness", "Technology", 
+        "Sports", "Science", "History", 
+        "Arts & Culture", "Self-Improvement"
+    )
+    
+    var selectedTopics by remember { mutableStateOf(initialInterests) }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = ProfileCardColor,
+        dragHandle = { BottomSheetDefaults.DragHandle(color = ProfileSecondaryText) }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 32.dp)
+        ) {
+            Text(
+                text = "Your Interests",
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Bold,
+                color = ProfilePrimaryText,
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
+            
+            Text(
+                text = "Select topics you'd like to hear more about.",
+                fontSize = 15.sp,
+                color = ProfileSecondaryText,
+                modifier = Modifier.padding(bottom = 24.dp)
+            )
+            
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.heightIn(max = 300.dp)
+            ) {
+                items(availableTopics) { topic ->
+                    val isSelected = selectedTopics.contains(topic)
+                    Surface(
+                        color = if (isSelected) ProfileAccentColor.copy(alpha = 0.2f) else ProfileBackgroundColor,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(
+                            width = 1.dp, 
+                            color = if (isSelected) ProfileAccentColor else ProfileBorderColor
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(56.dp)
+                            .clickable {
+                                selectedTopics = if (isSelected) {
+                                    selectedTopics - topic
+                                } else {
+                                    selectedTopics + topic
+                                }
+                            }
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            Text(
+                                text = topic,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = if (isSelected) ProfileAccentColor else ProfilePrimaryText
+                            )
+                        }
+                    }
+                }
+            }
+            
+            Spacer(modifier = Modifier.height(32.dp))
+            
+            Button(
+                onClick = { onSave(selectedTopics) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(56.dp),
+                shape = RoundedCornerShape(28.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = ProfilePrimaryText
+                )
+            ) {
+                Text(
+                    text = "Save Interests",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = ProfileBackgroundColor
+                )
+            }
+        }
+    }
+}
+

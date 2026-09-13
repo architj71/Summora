@@ -1,0 +1,53 @@
+# Android & Gradle
+*.iml
+.gradle/
+/local.properties
+.DS_Store
+/build/
+**/build/
+/captures/
+.externalNativeBuild/
+.cxx/
+local.properties
+.kotlin/
+*.apk
+*.aab
+*.keystore
+*.jks
+
+# IDEs
+.idea/
+/.idea/
+**/.idea/
+*.swp
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+venv/
+.env
+.venv
+env/
+*.env
+
+# Media & Temp Files
+*.m4a
+*.mp3
+*.mp4
+*.tmp
+*.log
+
+# Firebase & Secrets
+google-services.json
+**/google-services.json
+service-account*.json
+**/serviceAccountKey.json
+**/firebase/*.json
+secret.json
+credentials.json
+
+/app/release/
+/app/debug/
+
+*.part

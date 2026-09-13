@@ -1,0 +1,14 @@
+package com.summora.domain.repository
+
+import com.summora.core.common.AppResult
+import com.summora.core.model.User
+import kotlinx.coroutines.flow.Flow
+
+interface AuthRepository {
+    val currentUser: Flow<User?>
+    suspend fun signInWithGoogle(idToken: String): AppResult<User>
+    suspend fun signInAnonymously(): AppResult<User>
+    suspend fun completeOnboarding(): AppResult<Unit>
+    suspend fun signOut()
+    suspend fun updateProfile(displayName: String, interests: List<String>): AppResult<Unit>
+}

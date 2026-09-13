@@ -1,0 +1,11 @@
+google-api-python-client
+youtube-transcript-api
+google-generativeai
+firebase-admin
+python-dotenv
+schedule
+isodate
+yt-dlp
+openai-whisper
+torch
+torchaudio

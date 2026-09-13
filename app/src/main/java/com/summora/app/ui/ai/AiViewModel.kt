@@ -1,0 +1,206 @@
+package com.summora.app.ui.ai
+
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.summora.core.common.AppResult
+import com.summora.core.model.ChatMessage
+import com.summora.core.model.ChatRole
+import com.summora.core.model.Podcast
+import com.summora.domain.repository.AiRepository
+import com.summora.domain.repository.PodcastRepository
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+import java.util.Locale
+
+data class AiUiState(
+    val query: String = "",
+    val messages: List<ChatMessage> = emptyList(),
+    val isProcessing: Boolean = false,
+    val error: String? = null,
+    val contextPodcast: Podcast? = null,
+    val transcriptChunks: List<String> = emptyList()
+)
+
+@HiltViewModel
+class AiViewModel @Inject constructor(
+    private val savedStateHandle: SavedStateHandle,
+    private val aiRepository: AiRepository,
+    private val podcastRepository: PodcastRepository
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(AiUiState())
+    val uiState: StateFlow<AiUiState> = _uiState.asStateFlow()
+
+    private var currentJob: Job? = null
+    
+    init {
+        val podcastId = savedStateHandle.get<String>("podcastId")
+        if (podcastId != null) {
+            loadContextPodcast(podcastId)
+        }
+    }
+    
+    private fun loadContextPodcast(podcastId: String) {
+        viewModelScope.launch {
+            // Load the podcast details
+            podcastRepository.observePodcast(podcastId).collectLatest { result ->
+                if (result is AppResult.Success) {
+                    _uiState.value = _uiState.value.copy(contextPodcast = result.value)
+                }
+            }
+        }
+        
+        viewModelScope.launch {
+            // Load the transcript chunks
+            val chunksResult = podcastRepository.getTranscriptChunks(podcastId).firstOrNull { it is AppResult.Success }
+            if (chunksResult is AppResult.Success) {
+                _uiState.value = _uiState.value.copy(transcriptChunks = chunksResult.value)
+            }
+        }
+    }
+    
+    fun clearContext() {
+        _uiState.value = _uiState.value.copy(contextPodcast = null, transcriptChunks = emptyList())
+        // Reset messages if you want to start fresh, or keep them.
+    }
+
+    fun onQueryChange(query: String) {
+        _uiState.value = _uiState.value.copy(query = query)
+    }
+
+    fun stopGenerating() {
+        currentJob?.cancel()
+        currentJob = null
+        val currentMessages = _uiState.value.messages.toMutableList()
+        val lastMessage = currentMessages.lastOrNull()
+        if (lastMessage != null && lastMessage.isStreaming) {
+            currentMessages[currentMessages.size - 1] = lastMessage.copy(isStreaming = false)
+            _uiState.value = _uiState.value.copy(messages = currentMessages, isProcessing = false)
+        }
+    }
+    
+    private fun retrieveRelevantChunks(query: String, chunks: List<String>): List<String> {
+        if (chunks.isEmpty()) return emptyList()
+        val queryTokens = query.lowercase(Locale.ROOT).split(Regex("\\W+")).filter { it.length > 2 }
+        if (queryTokens.isEmpty()) return chunks.take(3)
+        
+        // Simple scoring based on word occurrences
+        val scoredChunks = chunks.map { chunk ->
+            val chunkLower = chunk.lowercase(Locale.ROOT)
+            val score = queryTokens.count { token -> chunkLower.contains(token) }
+            Pair(chunk, score)
+        }
+        
+        return scoredChunks.sortedByDescending { it.second }.take(4).map { it.first }
+    }
+
+    fun submitQuery() {
+        if (_uiState.value.isProcessing) return
+        
+        val currentQuery = _uiState.value.query.trim()
+        if (currentQuery.isBlank()) return
+
+        stopGenerating()
+
+        val userMessage = ChatMessage(role = ChatRole.USER, text = currentQuery)
+        val initialHistory = _uiState.value.messages
+        
+        _uiState.value = _uiState.value.copy(
+            query = "",
+            messages = initialHistory + userMessage,
+            isProcessing = true,
+            error = null
+        )
+
+        currentJob = viewModelScope.launch {
+            var relevantPodcasts = emptyList<Podcast>()
+            val contextPodcast = _uiState.value.contextPodcast
+            
+            if (contextPodcast != null) {
+                // If we are in context mode, we just pass the context podcast
+                relevantPodcasts = listOf(contextPodcast)
+            } else {
+                // General mode: Search Firestore for context
+                try {
+                    val searchResult = podcastRepository.search(currentQuery, limit = 5).firstOrNull { it is AppResult.Success }
+                    if (searchResult is AppResult.Success) {
+                        relevantPodcasts = searchResult.value
+                    }
+                } catch (e: Exception) {
+                    // Ignore search failure
+                }
+            }
+
+            val aiMessageId = java.util.UUID.randomUUID().toString()
+            val initialAiMessage = ChatMessage(
+                id = aiMessageId,
+                role = ChatRole.MODEL,
+                text = "",
+                isStreaming = true,
+                suggestedPodcasts = if (contextPodcast == null) relevantPodcasts else emptyList() // Don't show suggestions if in strict context
+            )
+            
+            _uiState.value = _uiState.value.copy(
+                messages = _uiState.value.messages + initialAiMessage
+            )
+
+            // Step 2: Retrieve relevant chunks if we have them
+            var queryToSend = currentQuery
+            val chunks = _uiState.value.transcriptChunks
+            if (contextPodcast != null && chunks.isNotEmpty()) {
+                val relevantChunks = retrieveRelevantChunks(currentQuery, chunks)
+                queryToSend = "User Query: $currentQuery\n\nRelevant Transcript Chunks:\n" + relevantChunks.joinToString("\n\n---\n\n")
+            }
+
+            var accumulatedText = ""
+            aiRepository.sendMessageStream(queryToSend, initialHistory, relevantPodcasts).collectLatest { aiResult ->
+                val currentMessages = _uiState.value.messages.toMutableList()
+                val targetIndex = currentMessages.indexOfFirst { it.id == aiMessageId }
+                if (targetIndex != -1) {
+                    when (aiResult) {
+                        is AppResult.Success -> {
+                            accumulatedText += aiResult.value
+                            currentMessages[targetIndex] = currentMessages[targetIndex].copy(
+                                text = accumulatedText
+                            )
+                            _uiState.value = _uiState.value.copy(messages = currentMessages)
+                        }
+                        is AppResult.Failure -> {
+                            val errorMessage = when (val e = aiResult.error) {
+                                is com.summora.core.common.AppError.Remote -> e.message
+                                is com.summora.core.common.AppError.Local -> e.message
+                                else -> "An unexpected error occurred"
+                            }
+                            currentMessages[targetIndex] = currentMessages[targetIndex].copy(
+                                text = accumulatedText + "\n\n**Error:** $errorMessage",
+                                isStreaming = false
+                            )
+                            _uiState.value = _uiState.value.copy(
+                                messages = currentMessages,
+                                isProcessing = false
+                            )
+                        }
+                    }
+                }
+            }
+            
+            val finalMessages = _uiState.value.messages.toMutableList()
+            val finalTargetIndex = finalMessages.indexOfFirst { it.id == aiMessageId }
+            if (finalTargetIndex != -1) {
+                finalMessages[finalTargetIndex] = finalMessages[finalTargetIndex].copy(isStreaming = false)
+                _uiState.value = _uiState.value.copy(
+                    messages = finalMessages,
+                    isProcessing = false
+                )
+            }
+        }
+    }
+}
