@@ -3,9 +3,8 @@ package com.summora.app.ui.category
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.summora.core.common.AppResult
 import com.summora.core.model.Podcast
-import com.summora.domain.repository.PodcastRepository
+import com.summora.domain.repository.SearchRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -21,7 +20,7 @@ sealed interface CategoryUiState {
 
 @HiltViewModel
 class CategoryViewModel @Inject constructor(
-    private val podcastRepository: PodcastRepository,
+    private val searchRepository: SearchRepository,
     savedStateHandle: SavedStateHandle
 ) : ViewModel() {
 
@@ -37,15 +36,11 @@ class CategoryViewModel @Inject constructor(
     private fun loadCategory(cat: String) {
         viewModelScope.launch {
             _uiState.value = CategoryUiState.Loading
-            podcastRepository.search(cat, limit = 50).collect { result ->
-                when (result) {
-                    is AppResult.Success -> {
-                        _uiState.value = CategoryUiState.Success(result.value)
-                    }
-                    is AppResult.Failure -> {
-                        _uiState.value = CategoryUiState.Error(result.error.toString())
-                    }
-                }
+            try {
+                val podcasts = searchRepository.getPodcastsByCategory(cat)
+                _uiState.value = CategoryUiState.Success(podcasts)
+            } catch (e: Exception) {
+                _uiState.value = CategoryUiState.Error(e.message ?: "Failed to load category")
             }
         }
     }

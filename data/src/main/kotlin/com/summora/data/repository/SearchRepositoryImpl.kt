@@ -1,22 +1,24 @@
 package com.summora.data.repository
 
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.Query
 import com.summora.core.common.AppError
 import com.summora.core.common.AppResult
 import com.summora.core.model.Creator
 import com.summora.core.model.Podcast
 import com.summora.core.model.SearchResults
+import com.summora.core.model.SummaryStatus
 import com.summora.data.firebase.FirestorePaths
 import com.summora.data.firebase.mapper.toCreator
 import com.summora.data.firebase.mapper.toPodcast
 import com.summora.data.firebase.toAppError
 import com.summora.domain.repository.SearchRepository
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
 import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 
 @Singleton
 class SearchRepositoryImpl @Inject constructor(
@@ -24,8 +26,15 @@ class SearchRepositoryImpl @Inject constructor(
 ) : SearchRepository {
 
     private var isCacheInitialized = false
+    private var lastCacheTimeMillis = 0L
     private val cacheMutex = Mutex()
     private val cachedCreators = mutableListOf<Creator>()
+    private val cachedPodcasts = mutableListOf<Podcast>()
+
+    private val stopWords = setOf(
+        "a", "an", "the", "in", "on", "of", "to", "for", "is", "it",
+        "by", "at", "and", "or", "with", "from", "as", "be", "this", "that"
+    )
 
     private fun List<Creator>.dedupeByName(): List<Creator> =
         sortedWith(
@@ -35,110 +44,339 @@ class SearchRepositoryImpl @Inject constructor(
         ).distinctBy { it.name.trim().lowercase(Locale.ROOT) }
 
     override suspend fun initializeCache(): AppResult<Unit> = cacheMutex.withLock {
-        if (isCacheInitialized) {
+        val now = System.currentTimeMillis()
+        // If cache exists and is fresh (within 15 minutes), return immediately
+        if (isCacheInitialized && (now - lastCacheTimeMillis) < 15 * 60 * 1000L && cachedPodcasts.isNotEmpty()) {
             return AppResult.Success(Unit)
         }
+
         return try {
-            // Only cache creators since there are very few of them.
-            // DO NOT cache podcasts to prevent out-of-memory and massive quota reads.
-            val creatorsSnapshot = firestore.collection(FirestorePaths.CREATORS).get().await()
+            val creatorsTask = firestore.collection(FirestorePaths.CREATORS).get()
+            val podcastsTask = firestore.collection(FirestorePaths.PODCASTS)
+                .orderBy("publishedAt", Query.Direction.DESCENDING)
+                .get()
+
+            val creatorsSnapshot = creatorsTask.await()
+            val podcastsSnapshot = podcastsTask.await()
+
             val creators = creatorsSnapshot.documents.mapNotNull { it.toCreator() }.dedupeByName()
+            val podcasts = podcastsSnapshot.documents.mapNotNull { it.toPodcast() }
+
             cachedCreators.clear()
             cachedCreators.addAll(creators)
+
+            cachedPodcasts.clear()
+            cachedPodcasts.addAll(podcasts)
+
             isCacheInitialized = true
+            lastCacheTimeMillis = now
             AppResult.Success(Unit)
         } catch (e: Exception) {
-            AppResult.Failure(e.toAppError())
+            // Fallback: try fetching podcasts without orderBy in case index or field issues occur
+            try {
+                val fallbackPodcastsSnapshot = firestore.collection(FirestorePaths.PODCASTS).get().await()
+                val fallbackPodcasts = fallbackPodcastsSnapshot.documents.mapNotNull { it.toPodcast() }
+                if (fallbackPodcasts.isNotEmpty()) {
+                    cachedPodcasts.clear()
+                    cachedPodcasts.addAll(fallbackPodcasts)
+                    isCacheInitialized = true
+                    lastCacheTimeMillis = now
+                    return AppResult.Success(Unit)
+                }
+            } catch (_: Exception) { }
+
+            if (cachedPodcasts.isNotEmpty()) {
+                AppResult.Success(Unit)
+            } else {
+                AppResult.Failure(e.toAppError())
+            }
         }
     }
 
     override suspend fun search(query: String): SearchResults {
-        if (!isCacheInitialized) {
-            initializeCache()
-        }
-
         val trimmedQuery = query.trim()
         if (trimmedQuery.isBlank()) {
             return SearchResults()
         }
 
-        val lowerQuery = trimmedQuery.lowercase(Locale.getDefault())
+        if (!isCacheInitialized || cachedPodcasts.isEmpty()) {
+            initializeCache()
+        }
 
-        // 1. Search Creators (Locally from small cache)
-        val matchedCreators = mutableListOf<Creator>()
+        val lowerQuery = trimmedQuery.lowercase(Locale.getDefault())
+        val queryTokens = lowerQuery
+            .split(Regex("[^a-z0-9]+"))
+            .filter { it.isNotBlank() }
+
+        val contentTokens = queryTokens.filter { it !in stopWords }
+        val effectiveTokens = if (contentTokens.isNotEmpty()) contentTokens else queryTokens
+
+        // 1. Search Creators (In-Memory from small cache)
+        val matchedCreators = mutableListOf<Pair<Creator, Double>>()
         for (creator in cachedCreators) {
             val lowerName = creator.name.lowercase(Locale.getDefault())
-            if (lowerName == lowerQuery || lowerName.contains(lowerQuery)) {
-                matchedCreators.add(creator)
-            }
-        }
+            var score = 0.0
 
-        // 2. Search Podcasts (Server-Side using whereArrayContains for exact and fuzzy prefix)
-        val podcastsSnapshot = try {
-            firestore.collection(FirestorePaths.PODCASTS)
-                .whereArrayContains("searchTerms", lowerQuery)
-                .limit(50)
-                .get()
-                .await()
-        } catch (e: Exception) {
-            return SearchResults(emptyList(), matchedCreators, emptyList())
-        }
-
-        val fetchedPodcasts = podcastsSnapshot.documents.mapNotNull { it.toPodcast() }
-
-        // 3. Rank Podcasts (Client-Side on the limited 50 results)
-        val exactPodcasts = mutableListOf<Podcast>()
-        val creatorPodcasts = mutableListOf<Podcast>()
-        val topicPodcasts = mutableListOf<Podcast>()
-        val partialPodcasts = mutableListOf<Podcast>()
-        val topicsSet = mutableSetOf<String>()
-
-        for (podcast in fetchedPodcasts) {
-            val lowerTitle = podcast.title.lowercase(Locale.getDefault())
-            val lowerCreatorName = podcast.creatorName.lowercase(Locale.getDefault())
-            val lowerCategory = podcast.category.lowercase(Locale.getDefault())
-            
-            var added = false
-
-            if (lowerTitle == lowerQuery) {
-                exactPodcasts.add(podcast)
-                added = true
-            }
-
-            if (!added && (lowerCreatorName == lowerQuery || lowerCreatorName.contains(lowerQuery))) {
-                creatorPodcasts.add(podcast)
-                added = true
-            }
-
-            if (!added) {
-                var topicMatched = false
-                for (topic in podcast.topics) {
-                    val lowerTopic = topic.lowercase(Locale.getDefault())
-                    if (lowerTopic.contains(lowerQuery)) {
-                        topicPodcasts.add(podcast)
-                        topicsSet.add(topic)
-                        topicMatched = true
-                        added = true
-                        break
+            if (lowerName == lowerQuery) {
+                score += 1000.0
+            } else if (lowerName.startsWith(lowerQuery)) {
+                score += 800.0
+            } else if (lowerName.contains(lowerQuery)) {
+                score += 600.0
+            } else {
+                for (token in effectiveTokens) {
+                    if (token.length >= 2 && lowerName.contains(token)) {
+                        score += 200.0
                     }
                 }
             }
 
-            if (!added) {
-                partialPodcasts.add(podcast)
+            if (score > 0) {
+                matchedCreators.add(creator to score)
             }
         }
 
-        val rankedPodcasts = mutableListOf<Podcast>()
-        rankedPodcasts.addAll(exactPodcasts)
-        rankedPodcasts.addAll(creatorPodcasts)
-        rankedPodcasts.addAll(topicPodcasts)
-        rankedPodcasts.addAll(partialPodcasts)
+        // 2. Search & Rank Podcasts (High-Performance In-Memory Matching)
+        val scoredPodcasts = mutableListOf<Pair<Podcast, Double>>()
+        val matchedTopics = linkedSetOf<String>()
+
+        for (podcast in cachedPodcasts) {
+            val lowerTitle = podcast.title.lowercase(Locale.getDefault())
+            val lowerCreatorName = podcast.creatorName.lowercase(Locale.getDefault())
+            val lowerCategory = podcast.category.lowercase(Locale.getDefault())
+
+            var score = 0.0
+
+            // Exact / Prefix / Substring Phrase Matching in Title (Highest Priority)
+            if (lowerTitle == lowerQuery) {
+                score += 3000.0
+            } else if (lowerTitle.startsWith(lowerQuery)) {
+                score += 2000.0 // e.g. "How To Train Your Brain..." matches "how to train"
+            } else if (lowerTitle.contains(lowerQuery)) {
+                score += 1500.0
+            }
+
+            // Creator matches
+            if (lowerCreatorName == lowerQuery) {
+                score += 1200.0
+            } else if (lowerCreatorName.contains(lowerQuery)) {
+                score += 800.0
+            }
+
+            // Category matching
+            if (lowerCategory == lowerQuery) {
+                score += 500.0
+            } else if (lowerCategory.contains(lowerQuery)) {
+                score += 250.0
+            }
+
+            // Token-based matching in Title
+            var matchedTokenCountInTitle = 0
+            for (token in effectiveTokens) {
+                if (lowerTitle.contains(token)) {
+                    matchedTokenCountInTitle++
+                    val isWordBoundary = Regex("(^|[^a-z0-9])${Regex.escape(token)}").containsMatchIn(lowerTitle)
+                    if (isWordBoundary) {
+                        score += 250.0
+                    } else {
+                        score += 100.0
+                    }
+                }
+            }
+
+            // Bonus if ALL query tokens appear anywhere in title (e.g. "train brain")
+            if (effectiveTokens.size > 1 && matchedTokenCountInTitle == effectiveTokens.size) {
+                score += 800.0
+            }
+
+            // Topic matching
+            for (topic in podcast.topics) {
+                val lowerTopic = topic.lowercase(Locale.getDefault())
+                if (lowerTopic == lowerQuery) {
+                    score += 600.0
+                    matchedTopics.add(topic)
+                } else if (lowerTopic.contains(lowerQuery)) {
+                    score += 400.0
+                    matchedTopics.add(topic)
+                } else {
+                    for (token in effectiveTokens) {
+                        if (token.length >= 3 && lowerTopic.contains(token)) {
+                            score += 200.0
+                            matchedTopics.add(topic)
+                            break
+                        }
+                    }
+                }
+            }
+
+            // Creator name token matching (e.g. "raj brain" where "raj" matches creator name)
+            for (token in effectiveTokens) {
+                if (token.length >= 3 && lowerCreatorName.contains(token)) {
+                    score += 150.0
+                }
+            }
+
+            // Key Takeaways & Quotes matching
+            for (takeaway in podcast.keyTakeaways) {
+                if (takeaway.contains(lowerQuery, ignoreCase = true)) {
+                    score += 200.0
+                    break
+                }
+            }
+            for (quote in podcast.importantQuotes) {
+                if (quote.text.contains(lowerQuery, ignoreCase = true) ||
+                    (quote.speaker?.contains(lowerQuery, ignoreCase = true) == true)
+                ) {
+                    score += 200.0
+                    break
+                }
+            }
+
+            // Description matching (fallback if title doesn't match)
+            if (score == 0.0 && podcast.description.isNotBlank()) {
+                if (podcast.description.contains(lowerQuery, ignoreCase = true)) {
+                    score += 150.0
+                } else if (effectiveTokens.any { it.length >= 4 && podcast.description.contains(it, ignoreCase = true) }) {
+                    score += 50.0
+                }
+            }
+
+            // Relevance & recency tie-breaker
+            if (score > 0) {
+                if (podcast.summaryStatus == SummaryStatus.READY) {
+                    score += 30.0
+                }
+                score += (podcast.publishedAtEpochMillis / 1_000_000_000_000.0)
+                scoredPodcasts.add(podcast to score)
+            }
+        }
+
+        // Server fallback if cache is completely empty (e.g. initial offline cold start)
+        if (scoredPodcasts.isEmpty() && cachedPodcasts.isEmpty()) {
+            val fallbackResults = serverFallbackSearch(effectiveTokens, lowerQuery)
+            if (fallbackResults.isNotEmpty()) {
+                return SearchResults(
+                    podcasts = fallbackResults,
+                    creators = matchedCreators.sortedByDescending { it.second }.map { it.first }.dedupeByName().take(5),
+                    topics = matchedTopics.take(6)
+                )
+            }
+        }
+
+        val rankedPodcasts = scoredPodcasts
+            .sortedByDescending { it.second }
+            .map { it.first }
+            .distinctBy { it.id }
+
+        val rankedCreators = matchedCreators
+            .sortedByDescending { it.second }
+            .map { it.first }
+            .dedupeByName()
+            .take(5)
 
         return SearchResults(
-            podcasts = rankedPodcasts.distinctBy { it.id },
-            creators = matchedCreators.dedupeByName(),
-            topics = topicsSet.toList().sorted()
+            podcasts = rankedPodcasts,
+            creators = rankedCreators,
+            topics = matchedTopics.take(6)
         )
+    }
+
+    override suspend fun getPodcastsByCategory(category: String): List<Podcast> {
+        val trimmedCat = category.trim()
+        if (trimmedCat.isBlank()) return emptyList()
+
+        if (!isCacheInitialized || cachedPodcasts.isEmpty()) {
+            initializeCache()
+        }
+
+        val normCat = trimmedCat.lowercase(Locale.getDefault())
+
+        val categoryKeywords: Set<String> = when {
+            normCat.contains("health") -> setOf(
+                "health", "fitness", "mental health", "neuroscience", "brain", "sleep", "longevity",
+                "nutrition", "diet", "wellness", "medicine", "doctor", "psychology", "burnout",
+                "anxiety", "depression", "sugar", "diabetes", "body", "therapy", "fatigue", "hormones"
+            )
+            normCat.contains("tech") -> setOf(
+                "technology", "tech", "artificial intelligence", "ai", "software", "robotics",
+                "automation", "computing", "cybersecurity", "data", "biotech", "engineering",
+                "batteries", "solar", "energy", "deep tech", "chips", "semiconductor", "openai", "nvidia"
+            )
+            normCat.contains("self") || normCat.contains("help") -> setOf(
+                "self-help", "personal development", "personal growth", "mindset", "habits",
+                "productivity", "focus", "discipline", "motivation", "communication", "relationships",
+                "happiness", "purpose", "career", "decision making", "routine", "life advice", "success"
+            )
+            normCat.contains("business") -> setOf(
+                "business", "entrepreneurship", "startup", "startups", "founder", "marketing",
+                "sales", "strategy", "leadership", "management", "company", "scaling", "ceo", "brand"
+            )
+            normCat.contains("finance") -> setOf(
+                "finance", "personal finance", "investing", "money", "wealth", "crypto",
+                "bitcoin", "stock market", "stocks", "real estate", "economics", "inflation",
+                "taxes", "venture capital", "crore", "rich"
+            )
+            else -> setOf(normCat)
+        }
+
+        val scoredList = mutableListOf<Pair<Podcast, Double>>()
+
+        for (podcast in cachedPodcasts) {
+            val lowerCategory = podcast.category.lowercase(Locale.getDefault())
+            val lowerTitle = podcast.title.lowercase(Locale.getDefault())
+            val lowerTopics = podcast.topics.map { it.lowercase(Locale.getDefault()) }
+
+            var score = 0.0
+
+            // 1. Direct Category Match
+            if (lowerCategory == normCat) {
+                score += 1000.0
+            } else if (categoryKeywords.any { kw -> kw.length >= 3 && (lowerCategory.contains(kw) || kw.contains(lowerCategory)) }) {
+                score += 800.0
+            }
+
+            // 2. Topic Matches
+            for (topic in lowerTopics) {
+                if (topic == normCat) {
+                    score += 600.0
+                } else if (categoryKeywords.any { kw -> kw.length >= 3 && (topic.contains(kw) || kw.contains(topic)) }) {
+                    score += 400.0
+                }
+            }
+
+            // 3. Title Keyword Matches
+            for (kw in categoryKeywords) {
+                if (kw.length >= 3) {
+                    val isWordBoundary = Regex("(^|[^a-z0-9])${Regex.escape(kw)}").containsMatchIn(lowerTitle)
+                    if (isWordBoundary) {
+                        score += 200.0
+                    }
+                }
+            }
+
+            if (score > 0) {
+                score += (podcast.publishedAtEpochMillis / 1_000_000_000_000.0)
+                scoredList.add(podcast to score)
+            }
+        }
+
+        return scoredList
+            .sortedByDescending { it.second }
+            .map { it.first }
+            .distinctBy { it.id }
+    }
+
+    private suspend fun serverFallbackSearch(tokens: List<String>, rawQuery: String): List<Podcast> {
+        val queryToken = tokens.firstOrNull { it.length >= 3 } ?: rawQuery
+        return try {
+            val snapshot = firestore.collection(FirestorePaths.PODCASTS)
+                .whereArrayContains("searchTerms", queryToken)
+                .limit(30)
+                .get()
+                .await()
+            snapshot.documents.mapNotNull { it.toPodcast() }
+        } catch (_: Exception) {
+            emptyList()
+        }
     }
 }

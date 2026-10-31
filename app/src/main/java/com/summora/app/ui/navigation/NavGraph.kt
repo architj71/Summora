@@ -97,11 +97,19 @@ fun SummoraNavGraph(
             )
         }
         composable(
-            route = "${BottomNavItem.AI.route}?podcastId={podcastId}",
-            arguments = listOf(androidx.navigation.navArgument("podcastId") { 
-                type = androidx.navigation.NavType.StringType 
-                nullable = true
-            })
+            route = "${BottomNavItem.AI.route}?podcastId={podcastId}&query={query}",
+            arguments = listOf(
+                androidx.navigation.navArgument("podcastId") { 
+                    type = androidx.navigation.NavType.StringType 
+                    nullable = true
+                    defaultValue = null
+                },
+                androidx.navigation.navArgument("query") { 
+                    type = androidx.navigation.NavType.StringType 
+                    nullable = true
+                    defaultValue = null
+                }
+            )
         ) {
             AiScreen(
                 onNavigateToPodcast = { podcastId ->
@@ -167,6 +175,10 @@ fun SummoraNavGraph(
                 onNavigateBack = { navController.popBackStack() },
                 onNavigateToAi = {
                     navController.navigate("${BottomNavItem.AI.route}?podcastId=$podcastId")
+                },
+                onNavigateToAiWithQuery = { query ->
+                    val encoded = java.net.URLEncoder.encode(query, "UTF-8")
+                    navController.navigate("${BottomNavItem.AI.route}?podcastId=$podcastId&query=$encoded")
                 },
                 onNavigateToCreator = { creatorId ->
                     navController.navigate("creator/$creatorId")

@@ -2,9 +2,12 @@ import os
 import time
 import re
 import math
+import functools
 from dotenv import load_dotenv
 from ai_service import AiService
 from firestore_service import FirestoreService
+
+print = functools.partial(print, flush=True)
 
 load_dotenv()
 

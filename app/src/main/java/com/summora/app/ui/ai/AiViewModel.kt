@@ -46,6 +46,10 @@ class AiViewModel @Inject constructor(
         if (podcastId != null) {
             loadContextPodcast(podcastId)
         }
+        val initialQuery = savedStateHandle.get<String>("query")
+        if (!initialQuery.isNullOrBlank()) {
+            _uiState.value = _uiState.value.copy(query = initialQuery)
+        }
     }
     
     private fun loadContextPodcast(podcastId: String) {

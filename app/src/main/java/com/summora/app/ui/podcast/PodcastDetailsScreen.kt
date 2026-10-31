@@ -13,6 +13,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.BorderStroke
@@ -43,6 +44,10 @@ import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalTextToolbar
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -59,11 +64,15 @@ import com.summora.core.model.Podcast
 fun PodcastDetailsScreen(
     onNavigateBack: () -> Unit,
     onNavigateToAi: () -> Unit,
+    onNavigateToAiWithQuery: ((String) -> Unit)? = null,
     onNavigateToCreator: (String) -> Unit,
     viewModel: PodcastDetailsViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val contextualState by viewModel.contextualState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val view = LocalView.current
+    val clipboardManager = LocalClipboardManager.current
     var showSavedBottomSheet by remember { mutableStateOf(false) }
     var showAuthBottomSheet by remember { mutableStateOf(false) }
     
@@ -239,14 +248,42 @@ fun PodcastDetailsScreen(
                         handleColor = Color(0xFF8AB4F8),
                         backgroundColor = Color(0xFF8AB4F8).copy(alpha = 0.25f)
                     )
-                    CompositionLocalProvider(LocalTextSelectionColors provides customTextSelectionColors) {
-                        PodcastDetailsContent(
-                            podcast = state.podcast,
-                            paddingValues = paddingValues,
-                            onNavigateToAi = onNavigateToAi,
-                            onNavigateToCreator = onNavigateToCreator
+                    val askAiTextToolbar = remember(view, clipboardManager, state.podcast) {
+                        AskAiTextToolbar(
+                            view = view,
+                            clipboardManager = clipboardManager,
+                            onAskAiClicked = { selectedText ->
+                                viewModel.explainSelectedText(selectedText, state.podcast)
+                            }
                         )
                     }
+                    CompositionLocalProvider(
+                        LocalTextSelectionColors provides customTextSelectionColors,
+                        LocalTextToolbar provides askAiTextToolbar
+                    ) {
+                        SelectionContainer {
+                            PodcastDetailsContent(
+                                podcast = state.podcast,
+                                paddingValues = paddingValues,
+                                onNavigateToAi = onNavigateToAi,
+                                onNavigateToCreator = onNavigateToCreator
+                            )
+                        }
+                    }
+
+                    ContextualAskAiBottomSheet(
+                        state = contextualState,
+                        podcastTitle = state.podcast.title,
+                        onDismiss = { viewModel.dismissContextualExplanation() },
+                        onRetry = { viewModel.retryContextualExplanation(state.podcast) },
+                        onNavigateToAskAi = { query ->
+                            if (onNavigateToAiWithQuery != null) {
+                                onNavigateToAiWithQuery(query)
+                            } else {
+                                onNavigateToAi()
+                            }
+                        }
+                    )
                 }
             }
         }
@@ -340,28 +377,30 @@ fun PodcastDetailsContent(
                 )
                 
                 Spacer(modifier = Modifier.height(12.dp))
-                Button(
-                    onClick = {
-                        val url = "https://www.youtube.com/watch?v=${podcast.youtubeVideoId}"
-                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                        context.startActivity(intent)
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color.White,
-                        contentColor = Color.Black
-                    ),
-                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp)
-                ) {
-                    Text(
-                        text = "Watch on YouTube",
-                        style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp),
-                        fontWeight = FontWeight.Bold,
-                        color = Color.Black
-                    )
+                DisableSelection {
+                    Button(
+                        onClick = {
+                            val url = "https://www.youtube.com/watch?v=${podcast.youtubeVideoId}"
+                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                            context.startActivity(intent)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color.White,
+                            contentColor = Color.Black
+                        ),
+                        elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp)
+                    ) {
+                        Text(
+                            text = "Watch on YouTube",
+                            style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp),
+                            fontWeight = FontWeight.Bold,
+                            color = Color.Black
+                        )
+                    }
                 }
             }
         }
@@ -369,18 +408,16 @@ fun PodcastDetailsContent(
         if (podcast.tldr.isNotEmpty()) {
             item {
                 ExpandableSection(title = "About", initiallyExpanded = true) {
-                    SelectionContainer {
-                        Text(
-                            text = podcast.tldr,
-                            style = MaterialTheme.typography.bodyLarge.copy(
-                                fontSize = 16.sp,
-                                lineHeight = 26.sp,
-                                letterSpacing = 0.2.sp
-                            ),
-                            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.85f),
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
-                        )
-                    }
+                    Text(
+                        text = podcast.tldr,
+                        style = MaterialTheme.typography.bodyLarge.copy(
+                            fontSize = 16.sp,
+                            lineHeight = 26.sp,
+                            letterSpacing = 0.2.sp
+                        ),
+                        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.85f),
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                    )
                 }
             }
         }
@@ -399,21 +436,23 @@ fun PodcastDetailsContent(
                                 
                                 if (!showAllSummary && podcast.summarySections.size > 2) {
                                     Spacer(modifier = Modifier.height(4.dp))
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(48.dp)
-                                            .clip(RoundedCornerShape(24.dp))
-                                            .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(24.dp))
-                                            .clickable { showAllSummary = true },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = "Show all sections",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.8f),
-                                            fontWeight = FontWeight.SemiBold
-                                        )
+                                    DisableSelection {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(48.dp)
+                                                .clip(RoundedCornerShape(24.dp))
+                                                .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(24.dp))
+                                                .clickable { showAllSummary = true },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = "Show all sections",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.8f),
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -482,14 +521,16 @@ fun PodcastDetailsContent(
         if (podcast.topics.isNotEmpty()) {
             item {
                 ExpandableSection(title = "Topics Discussed", initiallyExpanded = false) {
-                    @OptIn(ExperimentalLayoutApi::class)
-                    FlowRow(
-                        modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 12.dp, top = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        podcast.topics.forEach { topic ->
-                            com.summora.app.ui.components.PremiumChip(text = topic)
+                    DisableSelection {
+                        @OptIn(ExperimentalLayoutApi::class)
+                        FlowRow(
+                            modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 12.dp, top = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            podcast.topics.forEach { topic ->
+                                com.summora.app.ui.components.PremiumChip(text = topic)
+                            }
                         }
                     }
                 }
@@ -498,21 +539,23 @@ fun PodcastDetailsContent(
 
         item {
             Spacer(modifier = Modifier.height(48.dp))
-            Button(
-                onClick = onNavigateToAi,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(56.dp)
-                    .padding(horizontal = 24.dp),
-                shape = RoundedCornerShape(28.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary
-                )
-            ) {
-                Icon(Icons.Default.FormatQuote, contentDescription = null)
-                Spacer(modifier = Modifier.width(12.dp))
-                Text("Ask AI", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            DisableSelection {
+                Button(
+                    onClick = onNavigateToAi,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(56.dp)
+                        .padding(horizontal = 24.dp),
+                    shape = RoundedCornerShape(28.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    )
+                ) {
+                    Icon(Icons.Default.FormatQuote, contentDescription = null)
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Text("Ask AI", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                }
             }
             Spacer(modifier = Modifier.height(48.dp))
         }
@@ -529,14 +572,13 @@ fun QuoteItem(quote: ImportantQuote) {
         color = Color(0xFF181818),
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.04f))
     ) {
-        SelectionContainer {
-            Row(modifier = Modifier.padding(horizontal = 11.dp, vertical = 14.dp)) {
-                Text(
-                    text = "❝",
-                    fontSize = 22.sp,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.offset(y = (-2).dp)
-                )
+        Row(modifier = Modifier.padding(horizontal = 11.dp, vertical = 14.dp)) {
+            Text(
+                text = "❝",
+                fontSize = 22.sp,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.offset(y = (-2).dp)
+            )
             Spacer(modifier = Modifier.width(10.dp))
             Column {
                 Text(
@@ -563,7 +605,6 @@ fun QuoteItem(quote: ImportantQuote) {
                 }
             }
         }
-        }
     }
 }
 
@@ -579,20 +620,19 @@ fun PremiumSummaryCard(
         color = Color(0xFF181818),
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.04f))
     ) {
-        SelectionContainer {
-            Column(
-                modifier = Modifier.padding(horizontal = 11.dp, vertical = 14.dp)
-            ) {
-                if (title != null) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        lineHeight = 24.sp
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                }
+        Column(
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 14.dp)
+        ) {
+            if (title != null) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    lineHeight = 24.sp
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+            }
             Row(verticalAlignment = Alignment.Top) {
                 if (prefix != null) {
                     prefix()
@@ -608,7 +648,6 @@ fun PremiumSummaryCard(
                     color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.85f)
                 )
             }
-        }
         }
     }
 }

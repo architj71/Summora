@@ -14,6 +14,41 @@ load_dotenv()
 
 SUMMARY_FIELDS = ["tldr", "summary", "keyTakeaways", "actionItems", "quotes", "topics"]
 
+SPAM_TAGS = {
+    "podcast", "hindi podcast", "indian podcast", "english podcast", 
+    "latest podcast", "trending podcast", "figuring out", "figuring out podcast",
+    "shamani industries", "youtube", "video", "interview", "episode", "show"
+}
+
+def clean_topics(tags, creator_name=""):
+    cleaned = []
+    creator_lower = (creator_name or "").lower().strip()
+    for t in (tags or []):
+        if not t or not isinstance(t, str):
+            continue
+        tl = t.lower().strip()
+        if tl in SPAM_TAGS or (creator_lower and creator_lower in tl):
+            continue
+        if 2 <= len(tl) <= 30 and not any(c.lower() == tl for c in cleaned):
+            cleaned.append(t.strip().title())
+    return cleaned[:6]
+
+def infer_clean_category(title, tags=None):
+    text = (title + " " + " ".join(tags or [])).lower()
+    if any(k in text for k in ["health", "brain", "sleep", "doctor", "dr.", "diabetes", "longevity", "neuro", "mental health", "burnout", "anxiety", "sugar", "diet", "fitness"]):
+        return "Health"
+    if any(k in text for k in ["artificial intelligence", "ai", "tech", "technology", "software", "solar", "batteries", "energy", "chips", "robot", "computing"]):
+        return "Technology"
+    if any(k in text for k in ["habit", "mindset", "productivity", "focus", "self-help", "personal growth", "happiness", "purpose", "discipline", "motivation"]):
+        return "Self-Help"
+    if any(k in text for k in ["invest", "money", "wealth", "finance", "crypto", "bitcoin", "stocks"]):
+        return "Finance"
+    if any(k in text for k in ["business", "startup", "founder", "ceo", "entrepreneur", "marketing"]):
+        return "Business"
+    if any(k in text for k in ["mma", "ufc", "fight", "sports"]):
+        return "Sports"
+    return "General"
+
 def build_search_terms(*values):
     terms = set()
     for value in values:
@@ -83,18 +118,18 @@ def process_podcasts():
 
         # 2. Get already processed videos to avoid duplicates
         creator_processed_video_ids = firestore_svc.get_processed_video_ids(creator_id)
-        # We only count fully completed podcasts towards the 25 limit
+        # We only count fully completed podcasts towards the 35 limit
         creator_completed_video_ids = [vid for vid in creator_processed_video_ids if vid in all_completed_video_ids]
         valid_podcasts_count = len(creator_completed_video_ids)
         
-        if valid_podcasts_count >= 25:
+        if valid_podcasts_count >= 35:
             print(f"Creator {creator.get('name')} already has {valid_podcasts_count} COMPLETED podcasts. Skipping.")
             continue
 
         latest_scanned_published_at = creator.get("latestScannedPublishedAt") or creator.get("latestProcessedPublishedAt")
         
         # If we still haven't hit the limit, ignore the last scanned date to dig deeper into their history
-        if valid_podcasts_count < 25:
+        if valid_podcasts_count < 35:
             latest_scanned_published_at = None
 
         # 3. Fetch new videos from YouTube
@@ -110,8 +145,8 @@ def process_podcasts():
         print(f"Found {len(new_videos)} new video candidates for {creator.get('name')}")
 
         for video in new_videos:
-            if valid_podcasts_count >= 25:
-                print(f"Reached 25 podcasts for {creator.get('name')}. Stopping scan.")
+            if valid_podcasts_count >= 35:
+                print(f"Reached 35 podcasts for {creator.get('name')}. Stopping scan.")
                 break
                 
             video_id = video["youtubeVideoId"]
@@ -226,8 +261,8 @@ def process_podcasts():
                     firestore_svc.save_summary(summary_doc)
                 else:
                     print(f"[{video_id}] AI summary incomplete. Saving podcast with FAILED summary status.")
-                    podcast_doc["category"] = video["categoryId"]
-                    podcast_doc["topics"] = video["tags"]
+                    podcast_doc["category"] = infer_clean_category(video["title"], video.get("tags"))
+                    podcast_doc["topics"] = clean_topics(video.get("tags"), creator.get("name"))
                     podcast_doc["tldr"] = ""
                     podcast_doc["summarySections"] = []
                     podcast_doc["readingTimeMinutes"] = 0
@@ -236,8 +271,8 @@ def process_podcasts():
                     podcast_doc["importantQuotes"] = []
                     podcast_doc["summaryStatus"] = "FAILED"
             else:
-                podcast_doc["category"] = video["categoryId"]
-                podcast_doc["topics"] = video["tags"]
+                podcast_doc["category"] = infer_clean_category(video["title"], video.get("tags"))
+                podcast_doc["topics"] = clean_topics(video.get("tags"), creator.get("name"))
                 podcast_doc["tldr"] = ""
                 podcast_doc["summarySections"] = []
                 podcast_doc["readingTimeMinutes"] = 0
