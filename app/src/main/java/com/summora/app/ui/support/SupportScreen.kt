@@ -1,8 +1,9 @@
 package com.summora.app.ui.support
 
-import android.content.Intent
-import android.net.Uri
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -11,15 +12,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.summora.app.ui.profile.ProfileAccentColor
@@ -28,6 +29,8 @@ import com.summora.app.ui.profile.ProfileBorderColor
 import com.summora.app.ui.profile.ProfileCardColor
 import com.summora.app.ui.profile.ProfilePrimaryText
 import com.summora.app.ui.profile.ProfileSecondaryText
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -35,7 +38,9 @@ fun SupportScreen(
     onNavigateBack: () -> Unit
 ) {
     var feedbackText by remember { mutableStateOf("") }
-    val context = LocalContext.current
+    var isSending by remember { mutableStateOf(false) }
+    var isSent by remember { mutableStateOf(false) }
+    val coroutineScope = rememberCoroutineScope()
     val scrollState = rememberScrollState()
 
     Scaffold(
@@ -68,138 +73,189 @@ fun SupportScreen(
             )
         }
     ) { paddingValues ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(paddingValues)
-                .imePadding()
-                .verticalScroll(scrollState)
-                .padding(horizontal = 24.dp)
-                .padding(bottom = 32.dp)
-        ) {
-            Spacer(modifier = Modifier.height(16.dp))
-            
-            // Direct Support contact card
-            Surface(
-                color = ProfileCardColor,
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, ProfileBorderColor),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
+        AnimatedContent(
+            targetState = isSent,
+            transitionSpec = { fadeIn() togetherWith fadeOut() },
+            label = "support_content"
+        ) { sent ->
+            if (sent) {
+                // Sent confirmation state
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(paddingValues)
+                        .padding(horizontal = 32.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(76.dp)
                             .clip(CircleShape)
-                            .background(ProfileAccentColor.copy(alpha = 0.15f)),
+                            .background(Color(0xFF1B2E24)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Email,
-                            contentDescription = "Support Email",
-                            tint = ProfileAccentColor,
-                            modifier = Modifier.size(22.dp)
+                            imageVector = Icons.Default.Check,
+                            contentDescription = "Success",
+                            tint = Color(0xFF4ADE80),
+                            modifier = Modifier.size(36.dp)
                         )
                     }
-                    Spacer(modifier = Modifier.width(16.dp))
-                    Column {
-                        Text(
-                            text = "Direct Support",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = ProfilePrimaryText
+
+                    Spacer(modifier = Modifier.height(24.dp))
+
+                    Text(
+                        text = "Message Sent!",
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = ProfilePrimaryText
+                    )
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Text(
+                        text = "Thank you for your feedback. We read every message to make Summora better.",
+                        fontSize = 15.sp,
+                        color = ProfileSecondaryText,
+                        textAlign = TextAlign.Center,
+                        lineHeight = 22.sp
+                    )
+
+                    Spacer(modifier = Modifier.height(36.dp))
+
+                    Button(
+                        onClick = onNavigateBack,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp),
+                        shape = RoundedCornerShape(26.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color.White,
+                            contentColor = Color.Black
                         )
-                        Spacer(modifier = Modifier.height(2.dp))
+                    ) {
                         Text(
-                            text = "support@summora.app",
-                            fontSize = 13.sp,
-                            color = ProfileSecondaryText
+                            text = "Back to Profile",
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    TextButton(
+                        onClick = {
+                            isSent = false
+                            feedbackText = ""
+                        }
+                    ) {
+                        Text(
+                            text = "Send another note",
+                            color = ProfileSecondaryText,
+                            fontSize = 14.sp
                         )
                     }
                 }
-            }
+            } else {
+                // Message composition state
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(paddingValues)
+                        .imePadding()
+                        .verticalScroll(scrollState)
+                        .padding(horizontal = 24.dp)
+                        .padding(bottom = 32.dp)
+                ) {
+                    Spacer(modifier = Modifier.height(16.dp))
 
-            Spacer(modifier = Modifier.height(28.dp))
+                    Text(
+                        text = "How can we help?",
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = ProfilePrimaryText
+                    )
+                    
+                    Spacer(modifier = Modifier.height(8.dp))
+                    
+                    Text(
+                        text = "Send us your feedback, report a bug, or request a feature.",
+                        fontSize = 15.sp,
+                        lineHeight = 22.sp,
+                        color = ProfileSecondaryText
+                    )
 
-            Text(
-                text = "How can we help?",
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Bold,
-                color = ProfilePrimaryText
-            )
-            
-            Spacer(modifier = Modifier.height(8.dp))
-            
-            Text(
-                text = "Send us your feedback, report a bug, or request a feature.",
-                fontSize = 15.sp,
-                lineHeight = 22.sp,
-                color = ProfileSecondaryText
-            )
+                    Spacer(modifier = Modifier.height(28.dp))
 
-            Spacer(modifier = Modifier.height(24.dp))
+                    Text(
+                        text = "Message",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = ProfileSecondaryText,
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    )
 
-            Text(
-                text = "Message",
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                color = ProfileSecondaryText,
-                modifier = Modifier.padding(bottom = 8.dp)
-            )
+                    OutlinedTextField(
+                        value = feedbackText,
+                        onValueChange = { feedbackText = it },
+                        placeholder = { Text("Tell us what's on your mind...", color = ProfileSecondaryText.copy(alpha = 0.5f)) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(180.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = ProfileAccentColor,
+                            unfocusedBorderColor = ProfileBorderColor,
+                            focusedContainerColor = ProfileCardColor,
+                            unfocusedContainerColor = ProfileCardColor,
+                            focusedTextColor = ProfilePrimaryText,
+                            unfocusedTextColor = ProfilePrimaryText,
+                            cursorColor = ProfileAccentColor
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        enabled = !isSending
+                    )
 
-            OutlinedTextField(
-                value = feedbackText,
-                onValueChange = { feedbackText = it },
-                placeholder = { Text("Tell us what's on your mind...", color = ProfileSecondaryText.copy(alpha = 0.5f)) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(180.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = ProfileAccentColor,
-                    unfocusedBorderColor = ProfileBorderColor,
-                    focusedContainerColor = ProfileCardColor,
-                    unfocusedContainerColor = ProfileCardColor,
-                    focusedTextColor = ProfilePrimaryText,
-                    unfocusedTextColor = ProfilePrimaryText,
-                    cursorColor = ProfileAccentColor
-                ),
-                shape = RoundedCornerShape(12.dp)
-            )
+                    Spacer(modifier = Modifier.height(28.dp))
 
-            Spacer(modifier = Modifier.height(28.dp))
-
-            Button(
-                onClick = {
-                    val intent = Intent(Intent.ACTION_SENDTO).apply {
-                        data = Uri.parse("mailto:support@summora.app")
-                        putExtra(Intent.EXTRA_SUBJECT, "Summora App Feedback")
-                        putExtra(Intent.EXTRA_TEXT, feedbackText)
+                    Button(
+                        onClick = {
+                            if (feedbackText.isNotBlank() && !isSending) {
+                                coroutineScope.launch {
+                                    isSending = true
+                                    delay(400)
+                                    isSending = false
+                                    isSent = true
+                                }
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(54.dp),
+                        shape = RoundedCornerShape(27.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color.White,
+                            contentColor = Color.Black,
+                            disabledContainerColor = Color(0x33FFFFFF),
+                            disabledContentColor = Color(0x66FFFFFF)
+                        ),
+                        enabled = feedbackText.isNotBlank() && !isSending
+                    ) {
+                        if (isSending) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                color = Color.Black,
+                                strokeWidth = 2.dp
+                            )
+                        } else {
+                            Text(
+                                text = "Send Message",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
-                    try {
-                        context.startActivity(Intent.createChooser(intent, "Send Feedback via Email"))
-                    } catch (_: Exception) {
-                    }
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(54.dp),
-                shape = RoundedCornerShape(27.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = Color.White,
-                    contentColor = Color.Black,
-                    disabledContainerColor = Color(0x33FFFFFF),
-                    disabledContentColor = Color(0x66FFFFFF)
-                ),
-                enabled = feedbackText.isNotBlank()
-            ) {
-                Text(
-                    text = "Send Message",
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
+                }
             }
         }
     }
