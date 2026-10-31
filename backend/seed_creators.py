@@ -31,49 +31,57 @@ creators = [
         "name": "Raj Shamani",
         "channelId": "UCzwCEE_PchiBULMnAJqhGVg",
         "description": "Figuring Out with Raj Shamani",
-        "isFeatured": True
-    },
-    {
-        "name": "Nikhil Kamath",
-        "channelId": "UCnC8SAZzQiBGYVSKZ_S3y4Q",
-        "description": "WTF is with Nikhil Kamath",
-        "isFeatured": True
-    },
-    {
-        "name": "Mel Robbins",
-        "channelId": "UCk2U-Oqn7RXf-ydPqfSxG5g",
-        "description": "The Mel Robbins Podcast",
-        "isFeatured": True
-    },
-    {
-        "name": "Joe Rogan Experience",
-        "channelId": "UCzQUP1qoWDoEbmsQxvdjxgQ",
-        "description": "The Joe Rogan Experience",
-        "isFeatured": True
-    },
-    {
-        "name": "The Ranveer Show",
-        "channelId": "UCneyi-aYq4VIBYIAQgWmk_w",
-        "description": "The Ranveer Show by BeerBiceps",
-        "isFeatured": True
+        "isFeatured": True,
+        "featuredOrder": 1
     },
     {
         "name": "Call Her Daddy",
         "channelId": "UCyGi3eCuxko37WB6uUr7LjA",
         "description": "Call Her Daddy podcast",
-        "isFeatured": True
+        "isFeatured": True,
+        "featuredOrder": 2
+    },
+    {
+        "name": "Nikhil Kamath",
+        "channelId": "UCnC8SAZzQiBGYVSKZ_S3y4Q",
+        "description": "WTF is with Nikhil Kamath",
+        "isFeatured": True,
+        "featuredOrder": 3
+    },
+    {
+        "name": "Mel Robbins",
+        "channelId": "UCk2U-Oqn7RXf-ydPqfSxG5g",
+        "description": "The Mel Robbins Podcast",
+        "isFeatured": True,
+        "featuredOrder": 4
+    },
+    {
+        "name": "Joe Rogan Experience",
+        "channelId": "UCzQUP1qoWDoEbmsQxvdjxgQ",
+        "description": "The Joe Rogan Experience",
+        "isFeatured": True,
+        "featuredOrder": 5
     },
     {
         "name": "Diary of a CEO",
         "channelId": "UCGq-a57w-aPwyi3pW7XLiHw",
         "description": "The Diary Of A CEO with Steven Bartlett",
-        "isFeatured": True
+        "isFeatured": True,
+        "featuredOrder": 6
+    },
+    {
+        "name": "The Ranveer Show",
+        "channelId": "UCneyi-aYq4VIBYIAQgWmk_w",
+        "description": "The Ranveer Show by BeerBiceps",
+        "isFeatured": True,
+        "featuredOrder": 7
     },
     {
         "name": "Crime Junkie",
         "channelId": "UCpRiMGGX2hM9zqv6FgXXbKg",
         "description": "Crime Junkie Podcast",
-        "isFeatured": True
+        "isFeatured": True,
+        "featuredOrder": 8
     }
 ]
 

@@ -11,4 +11,5 @@ data class Creator(
     val episodeCount: Int,
     val updatedAtEpochMillis: Long,
     val isFeatured: Boolean = false,
+    val featuredOrder: Int = Int.MAX_VALUE,
 )

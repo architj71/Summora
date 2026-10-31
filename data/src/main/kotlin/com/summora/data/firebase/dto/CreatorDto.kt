@@ -13,4 +13,5 @@ data class CreatorDto(
     val episodeCount: Long = 0,
     val updatedAt: Timestamp? = null,
     val isFeatured: Boolean = false,
+    val featuredOrder: Long = Long.MAX_VALUE,
 )

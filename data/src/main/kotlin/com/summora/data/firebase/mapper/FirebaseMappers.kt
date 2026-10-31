@@ -24,6 +24,8 @@ internal fun DocumentSnapshot.toCreator(): Creator? {
         latestEpisodeTitle = dto.latestEpisodeTitle,
         episodeCount = dto.episodeCount.coerceAtLeast(0).toInt(),
         updatedAtEpochMillis = dto.updatedAt?.toDate()?.time ?: 0L,
+        isFeatured = dto.isFeatured,
+        featuredOrder = if (dto.featuredOrder in 1..Int.MAX_VALUE) dto.featuredOrder.toInt() else Int.MAX_VALUE,
     )
 }
 
@@ -36,6 +38,7 @@ internal fun DocumentSnapshot.toPodcast(): Podcast? {
         creatorName = dto.creatorName,
         youtubeVideoId = dto.youtubeVideoId.ifBlank { id },
         title = dto.title,
+        description = dto.description,
         thumbnailUrl = dto.thumbnailUrl,
         publishedAtEpochMillis = dto.publishedAt?.toDate()?.time ?: 0L,
         durationSeconds = dto.durationSeconds.coerceAtLeast(0),
@@ -48,8 +51,10 @@ internal fun DocumentSnapshot.toPodcast(): Podcast? {
             .filter { it.text.isNotBlank() }
             .map { ImportantQuote(text = it.text, speaker = it.speaker) },
         topics = dto.topics.filter(String::isNotBlank),
+        category = dto.category.ifBlank { "General" },
         summaryStatus = runCatching { SummaryStatus.valueOf(dto.summaryStatus) }
             .getOrDefault(SummaryStatus.PENDING),
+        isTrending = dto.isTrending,
     )
 }
 

@@ -19,6 +19,25 @@ import javax.inject.Singleton
 class RemoteCreatorDataSource @Inject constructor(
     private val firestore: FirebaseFirestore,
 ) : CreatorDataSource {
+    private val preferredFeaturedSequence = listOf(
+        "raj shamani",
+        "call her daddy",
+        "nikhil kamath",
+        "mel robbins",
+        "joe rogan",
+        "diary of a ceo",
+        "the ranveer show",
+        "crime junkie"
+    )
+
+    private fun getPreferredSequenceRank(name: String): Int {
+        val lower = name.trim().lowercase(Locale.ROOT)
+        val index = preferredFeaturedSequence.indexOfFirst { key ->
+            lower.contains(key) || key.contains(lower)
+        }
+        return if (index != -1) index else Int.MAX_VALUE
+    }
+
     private fun List<Creator>.dedupeByChannelOrName(): List<Creator> =
         sortedWith(
             compareByDescending<Creator> { it.id == it.youtubeChannelId }
@@ -27,6 +46,22 @@ class RemoteCreatorDataSource @Inject constructor(
         ).distinctBy { creator ->
             creator.name.trim().lowercase(Locale.ROOT)
         }.sortedBy { it.name.lowercase(Locale.ROOT) }
+
+    private fun List<Creator>.sortFeaturedCreators(): List<Creator> {
+        val deduped = sortedWith(
+            compareByDescending<Creator> { it.id == it.youtubeChannelId }
+                .thenByDescending { it.updatedAtEpochMillis }
+                .thenBy { it.name }
+        ).distinctBy { creator ->
+            creator.name.trim().lowercase(Locale.ROOT)
+        }
+
+        return deduped.sortedWith(
+            compareBy<Creator> { it.featuredOrder }
+                .thenBy { getPreferredSequenceRank(it.name) }
+                .thenBy { it.name.lowercase(Locale.ROOT) }
+        )
+    }
 
     override fun observeCreators(): Flow<AppResult<List<Creator>>> = callbackFlow {
         val registration = firestore.collection(FirestorePaths.CREATORS)
@@ -62,7 +97,7 @@ class RemoteCreatorDataSource @Inject constructor(
                 when {
                     error != null -> trySend(AppResult.Failure(error.toAppError()))
                     snapshot == null -> trySend(AppResult.Failure(AppError.Remote("Creator snapshot was empty")))
-                    else -> trySend(AppResult.Success(snapshot.documents.mapNotNull { it.toCreator() }.dedupeByChannelOrName()))
+                    else -> trySend(AppResult.Success(snapshot.documents.mapNotNull { it.toCreator() }.sortFeaturedCreators()))
                 }
             }
         awaitClose { registration.remove() }
