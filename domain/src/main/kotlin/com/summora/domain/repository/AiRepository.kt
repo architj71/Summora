@@ -12,4 +12,10 @@ interface AiRepository {
         history: List<ChatMessage>,
         contextPodcasts: List<Podcast>
     ): Flow<AppResult<String>>
+
+    fun explainContextualSelection(
+        selectedText: String,
+        podcast: Podcast,
+        relevantContext: String? = null
+    ): Flow<AppResult<String>>
 }

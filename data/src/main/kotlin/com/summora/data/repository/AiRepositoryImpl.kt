@@ -54,20 +54,17 @@ class AiRepositoryImpl @Inject constructor(
             }
         }
 
-        val chatHistory = history.map { message ->
-            content(if (message.role == ChatRole.USER) "user" else "model") {
-                text(message.text)
-            }
-        }
+        val chatHistory = sanitizeHistory(history)
 
         return try {
             geminiClient.executeChatStream(
-                modelName = "gemini-flash-latest",
+                modelName = "gemini-3.5-flash",
+                fallbackModelName = "gemini-3.5-flash-lite",
                 safetySettings = safetySettings,
                 systemInstruction = systemInstruction,
                 history = chatHistory,
                 query = query
-            ).timeout(30.seconds).map { response ->
+            ).timeout(45.seconds).map { response ->
                 val finishReason = response.candidates.firstOrNull()?.finishReason?.name
                 if (finishReason == "SAFETY" || finishReason == "BLOCKLIST") {
                     throw Exception("The response was blocked due to safety guidelines.")
@@ -84,15 +81,140 @@ class AiRepositoryImpl @Inject constructor(
         }
     }
 
+    override fun explainContextualSelection(
+        selectedText: String,
+        podcast: Podcast,
+        relevantContext: String?
+    ): Flow<AppResult<String>> {
+        if (apiKey.isBlank()) {
+            return flow { emit(AppResult.Failure(AppError.Local("Gemini API Key is missing. Please check local.properties."))) }
+        }
+
+        val safetySettings = listOf(
+            SafetySetting(HarmCategory.HARASSMENT, BlockThreshold.ONLY_HIGH),
+            SafetySetting(HarmCategory.HATE_SPEECH, BlockThreshold.ONLY_HIGH),
+            SafetySetting(HarmCategory.SEXUALLY_EXPLICIT, BlockThreshold.ONLY_HIGH),
+            SafetySetting(HarmCategory.DANGEROUS_CONTENT, BlockThreshold.ONLY_HIGH)
+        )
+
+        val systemInstruction = content {
+            text("You are Summora, an expert editorial reading assistant. Explain user-selected text from podcasts accurately, directly, and concisely.")
+        }
+
+        val contextInfo = buildString {
+            append("Podcast Title: \"${podcast.title}\"\n")
+            append("Host/Creator: \"${podcast.creatorName}\"\n")
+            if (!relevantContext.isNullOrBlank()) {
+                append("Episode Context:\n$relevantContext\n")
+            } else if (podcast.tldr.isNotBlank()) {
+                append("Episode Overview: ${podcast.tldr}\n")
+            }
+        }
+
+        val prompt = """
+            $contextInfo
+            
+            Selected Text:
+            "$selectedText"
+
+            Provide a concise explanation of the selected text in two clear sections formatted exactly as:
+
+            **In this podcast**
+            [1 to 3 clear sentences explaining what this means in the context of this episode, including the speaker's intended meaning or underlying idea. Keep it grounded in the podcast context.]
+
+            **General meaning**
+            [1 to 3 clear sentences explaining the term, phrase, or concept in simple, natural English, independently of the podcast.]
+
+            Rules:
+            - Keep the response short, focused, and easy to understand.
+            - Do not invent speaker intentions or claim anything unsupported by the context.
+            - Avoid greetings, introductions, or repetitive filler.
+        """.trimIndent()
+
+        return try {
+            geminiClient.executeChatStream(
+                modelName = "gemini-3.5-flash",
+                fallbackModelName = "gemini-3.5-flash-lite",
+                safetySettings = safetySettings,
+                systemInstruction = systemInstruction,
+                history = emptyList(),
+                query = prompt
+            ).timeout(45.seconds).map { response ->
+                val finishReason = response.candidates.firstOrNull()?.finishReason?.name
+                if (finishReason == "SAFETY" || finishReason == "BLOCKLIST") {
+                    throw Exception("The response was blocked due to safety guidelines.")
+                }
+                val chunk = response.text ?: ""
+                AppResult.Success(chunk) as AppResult<String>
+            }.catch { e ->
+                android.util.Log.e("AiRepository", "Error explaining contextual selection", e)
+                val friendlyMessage = extractFriendlyMessage(e)
+                emit(AppResult.Failure(AppError.Remote(friendlyMessage)))
+            }
+        } catch (e: Exception) {
+            flow { emit(AppResult.Failure(AppError.Unknown(Exception("An unexpected error occurred.")))) }
+        }
+    }
+
+    private fun sanitizeHistory(history: List<ChatMessage>): List<com.google.ai.client.generativeai.type.Content> {
+        if (history.isEmpty()) return emptyList()
+
+        val sanitized = mutableListOf<ChatMessage>()
+        for (msg in history) {
+            val cleanText = msg.text.trim()
+            if (cleanText.isEmpty() || cleanText.startsWith("**Error:**") || cleanText.contains("The AI service", ignoreCase = true)) {
+                continue
+            }
+            sanitized.add(msg.copy(text = cleanText))
+        }
+
+        if (sanitized.isEmpty()) return emptyList()
+
+        // Enforce alternating user/model turns: USER, MODEL, USER, MODEL...
+        val alternating = mutableListOf<ChatMessage>()
+        for (msg in sanitized) {
+            if (alternating.isEmpty()) {
+                if (msg.role == ChatRole.USER) {
+                    alternating.add(msg)
+                }
+            } else {
+                val lastRole = alternating.last().role
+                if (msg.role != lastRole) {
+                    alternating.add(msg)
+                } else {
+                    val prev = alternating.removeAt(alternating.lastIndex)
+                    alternating.add(prev.copy(text = "${prev.text}\n\n${msg.text}"))
+                }
+            }
+        }
+
+        // Gemini requires the history to end with a MODEL message when sending a new query
+        while (alternating.isNotEmpty() && alternating.last().role != ChatRole.MODEL) {
+            alternating.removeAt(alternating.lastIndex)
+        }
+
+        return alternating.map { message ->
+            content(if (message.role == ChatRole.USER) "user" else "model") {
+                text(message.text)
+            }
+        }
+    }
+
     private fun extractFriendlyMessage(e: Throwable): String {
         val msg = e.message ?: return "An unexpected error occurred while communicating with the AI."
         return when {
-            msg.contains("no longer available", ignoreCase = true) -> 
-                "The AI service requires an update or the model is currently unavailable."
-            msg.contains("Unexpected Response:", ignoreCase = true) || msg.contains("MissingFieldException", ignoreCase = true) -> 
-                "The AI service returned an invalid response. Please try again later."
-            msg.contains("quota", ignoreCase = true) || msg.contains("exhausted", ignoreCase = true) || msg.contains("429") -> 
+            msg.contains("no longer available", ignoreCase = true) || msg.contains("404", ignoreCase = true) -> 
+                "The AI model is being updated. Please try again shortly."
+            msg.contains("deadline", ignoreCase = true) || msg.contains("timeout", ignoreCase = true) || msg.contains("504", ignoreCase = true) ->
+                "The AI service timed out. Please try again."
+            msg.contains("quota", ignoreCase = true) || msg.contains("exhausted", ignoreCase = true) || msg.contains("429", ignoreCase = true) -> 
                 "The AI service is currently busy. Please try again in a few moments."
+            msg.contains("overload", ignoreCase = true) || msg.contains("503") || msg.contains("Unavailable", ignoreCase = true) ->
+                "The AI model is temporarily busy. Please try again in a moment."
+            msg.contains("Unexpected Response:", ignoreCase = true) || msg.contains("MissingFieldException", ignoreCase = true) -> 
+                "The AI service is experiencing high traffic. Please try again in a few moments."
+            msg.contains("blocked due to safety", ignoreCase = true) ->
+                "The response was filtered due to safety guidelines."
             else -> "Failed to connect to AI. Please check your connection and try again."
         }
     }

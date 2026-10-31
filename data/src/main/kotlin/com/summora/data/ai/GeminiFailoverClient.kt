@@ -4,15 +4,13 @@ import android.util.Log
 import com.google.ai.client.generativeai.GenerativeModel
 import com.google.ai.client.generativeai.type.Content
 import com.google.ai.client.generativeai.type.GenerateContentResponse
-import com.google.ai.client.generativeai.type.RequestOptions
 import com.google.ai.client.generativeai.type.SafetySetting
 import com.google.ai.client.generativeai.type.ServerException
-import com.google.ai.client.generativeai.Chat
 import com.summora.core.common.di.GeminiApiKey
 import com.summora.core.common.di.GeminiBackupApiKey
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -25,28 +23,60 @@ class GeminiFailoverClient @Inject constructor(
 
     /**
      * Executes a chat stream using the primary key, falling back to the backup key
-     * exactly once if a retryable error (like quota exceeded or rate limit) occurs.
+     * or fallback model if a retryable error (like quota exceeded, 503 overload,
+     * timeout, or model unavailability) occurs.
      */
     fun executeChatStream(
-        modelName: String,
+        modelName: String = "gemini-3.5-flash",
+        fallbackModelName: String = "gemini-3.5-flash-lite",
         safetySettings: List<SafetySetting>,
         systemInstruction: Content?,
         history: List<Content>,
         query: String
-    ): Flow<GenerateContentResponse> {
-        val primaryModel = createModel(primaryKey, modelName, safetySettings, systemInstruction)
-        val primaryChat = primaryModel.startChat(history)
-        
-        return primaryChat.sendMessageStream(query).catch { e ->
-            if (isRetryable(e) && backupKey.isNotBlank()) {
-                Log.w(TAG, "Primary Gemini API key failed with retryable error. Retrying with backup key in 1.5s.", e)
-                kotlinx.coroutines.delay(1500)
-                val backupModel = createModel(backupKey, modelName, safetySettings, systemInstruction)
-                val backupChat = backupModel.startChat(history)
-                emitAll(backupChat.sendMessageStream(query))
-            } else {
-                throw e
+    ): Flow<GenerateContentResponse> = flow {
+        val attempts = mutableListOf<Pair<String, String>>()
+        if (primaryKey.isNotBlank()) {
+            attempts.add(modelName to primaryKey)
+        }
+        if (backupKey.isNotBlank()) {
+            attempts.add(modelName to backupKey)
+        }
+        if (fallbackModelName.isNotBlank() && fallbackModelName != modelName) {
+            if (primaryKey.isNotBlank()) {
+                attempts.add(fallbackModelName to primaryKey)
             }
+            if (backupKey.isNotBlank()) {
+                attempts.add(fallbackModelName to backupKey)
+            }
+        }
+
+        var lastException: Throwable? = null
+        for (i in attempts.indices) {
+            val (currentModel, currentKey) = attempts[i]
+            val isLastAttempt = (i == attempts.lastIndex)
+            var hasEmittedChunk = false
+
+            try {
+                Log.d(TAG, "Attempting Gemini call with model $currentModel (attempt ${i + 1}/${attempts.size})")
+                val model = createModel(currentKey, currentModel, safetySettings, systemInstruction)
+                val chat = model.startChat(history)
+                chat.sendMessageStream(query).collect { response ->
+                    hasEmittedChunk = true
+                    emit(response)
+                }
+                return@flow
+            } catch (e: Throwable) {
+                lastException = e
+                Log.w(TAG, "Gemini call failed for model $currentModel (attempt ${i + 1}/${attempts.size}, hasEmitted=$hasEmittedChunk): ${e.message}", e)
+                if (hasEmittedChunk || isLastAttempt || !isRetryable(e)) {
+                    throw e
+                }
+                delay(600)
+            }
+        }
+
+        if (lastException != null) {
+            throw lastException
         }
     }
 
@@ -65,10 +95,27 @@ class GeminiFailoverClient @Inject constructor(
     }
 
     private fun isRetryable(e: Throwable): Boolean {
-        // Standard exceptions that wrap 429 Resource Exhausted or 503 Service Unavailable
-        return e is ServerException || 
-            (e.message?.contains("quota", ignoreCase = true) == true) ||
-            (e.message?.contains("exhausted", ignoreCase = true) == true) ||
-            (e.message?.contains("rate", ignoreCase = true) == true)
+        val msg = e.message.orEmpty()
+        val className = e.javaClass.name
+        return e is ServerException ||
+            className.contains("SerializationException") ||
+            className.contains("Timeout") ||
+            msg.contains("quota", ignoreCase = true) ||
+            msg.contains("exhausted", ignoreCase = true) ||
+            msg.contains("rate", ignoreCase = true) ||
+            msg.contains("429") ||
+            msg.contains("503") ||
+            msg.contains("500") ||
+            msg.contains("504") ||
+            msg.contains("deadline", ignoreCase = true) ||
+            msg.contains("timeout", ignoreCase = true) ||
+            msg.contains("overload", ignoreCase = true) ||
+            msg.contains("Unexpected Response", ignoreCase = true) ||
+            msg.contains("MissingFieldException", ignoreCase = true) ||
+            msg.contains("ResourceExhausted", ignoreCase = true) ||
+            msg.contains("Unavailable", ignoreCase = true) ||
+            msg.contains("404") ||
+            msg.contains("not found", ignoreCase = true) ||
+            msg.contains("no longer available", ignoreCase = true)
     }
 }

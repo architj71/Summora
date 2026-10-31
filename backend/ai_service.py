@@ -7,59 +7,82 @@ from google.api_core.exceptions import RetryError, ResourceExhausted, ServiceUna
 class AiService:
     def __init__(self):
         self.api_keys = []
-        for i in range(1, 20):
+        for i in range(1, 15):
             key = os.getenv(f"GEMINI_API_KEY_{i}")
-            if key:
+            if key and key not in self.api_keys:
                 self.api_keys.append(key)
         
+        for i in range(1, 10):
+            key = os.getenv(f"GEMINI_ASK_AI_KEY_{i}")
+            if key and key not in self.api_keys:
+                self.api_keys.append(key)
+
         if not self.api_keys:
             if os.getenv("GEMINI_API_KEY"): self.api_keys.append(os.getenv("GEMINI_API_KEY"))
             if os.getenv("GEMINI_API_KEY_BACKUP"): self.api_keys.append(os.getenv("GEMINI_API_KEY_BACKUP"))
             
         self.current_key_index = 0
+        self.models = ['gemini-3.5-flash', 'gemini-3.5-flash-lite']
+        self.current_model_index = 0
         if self.api_keys:
             genai.configure(api_key=self.api_keys[0])
-        self.model = genai.GenerativeModel('gemini-flash-latest')
+        self.model = genai.GenerativeModel(self.models[0])
 
     def _generate_with_failover(self, prompt, generation_config=None):
         import time
-        max_retries = len(self.api_keys) * 3 if self.api_keys else 3
+        max_retries = max(len(self.api_keys) * len(self.models) * 2, 6)
+        cycles = 0
         for attempt in range(max_retries):
             try:
                 return self.model.generate_content(prompt, generation_config=generation_config)
             except Exception as e:
                 error_msg = str(e).lower()
+                current_key = self.api_keys[self.current_key_index] if self.api_keys else "None"
+                key_mask = current_key[-4:] if len(current_key) >= 4 else "None"
+                current_model = self.models[self.current_model_index]
                 
-                if "429" in error_msg or "quota" in error_msg or "rate limit" in error_msg or self._is_retryable(e):
-                    print(f"API key {self.current_key_index + 1} failed. Moving to next key. Error: {str(e).splitlines()[0]}")
+                if self._is_retryable(e):
+                    print(f"API key {self.current_key_index + 1} (..{key_mask}) on {current_model} failed ({str(e).splitlines()[0]}). Failing over...", flush=True)
                     
                     if len(self.api_keys) > 1:
                         self.current_key_index = (self.current_key_index + 1) % len(self.api_keys)
-                        genai.configure(api_key=self.api_keys[self.current_key_index])
-                        self.model = genai.GenerativeModel('gemini-flash-latest')
-                        
-                        # If we have wrapped around all keys, sleep to avoid instant loops and reset quotas
                         if self.current_key_index == 0:
-                            print(f"All {len(self.api_keys)} keys exhausted on this cycle. Sleeping for 45 seconds before retrying...")
-                            time.sleep(45)
-                    else:
-                        print("Rate limit hit with single key. Sleeping for 45 seconds...")
-                        time.sleep(45)
+                            cycles += 1
+                            if cycles >= len(self.models):
+                                print(f"All keys and models exhausted. Failing.", flush=True)
+                                raise Exception(f"All API keys and models exhausted: {e}")
+                            self.current_model_index = (self.current_model_index + 1) % len(self.models)
+                            print(f"Switching to fallback model: {self.models[self.current_model_index]}", flush=True)
                         
-                    continue
+                        genai.configure(api_key=self.api_keys[self.current_key_index])
+                        self.model = genai.GenerativeModel(self.models[self.current_model_index])
+                        time.sleep(0.5)
+                        continue
+                    else:
+                        if len(self.models) > 1 and self.current_model_index == 0:
+                            self.current_model_index = 1
+                            print(f"Switching single key to fallback model: {self.models[self.current_model_index]}", flush=True)
+                            self.model = genai.GenerativeModel(self.models[self.current_model_index])
+                            time.sleep(0.5)
+                            continue
+                        raise Exception(f"API key exhausted its quota/capability: {e}")
                 
-                if attempt == max_retries - 1:
-                    raise e
-        raise Exception("Max retries exceeded across all API keys")
+                # If it's a non-retryable error (e.g. invalid auth), raise immediately
+                print(f"API key {self.current_key_index + 1} (..{key_mask}) failed with fatal error: {str(e).splitlines()[0]}", flush=True)
+                raise e
+        
+        raise Exception("Max retries exceeded across all API keys and models")
 
     def _is_retryable(self, e: Exception) -> bool:
-        # Check standard Google API exceptions indicating rate limit or resource exhaustion
         if isinstance(e, (ResourceExhausted, TooManyRequests, ServiceUnavailable, RetryError)):
             return True
         error_msg = str(e).lower()
-        if "quota" in error_msg or "exhausted" in error_msg or "rate limit" in error_msg or "429" in error_msg or "503" in error_msg:
-            return True
-        return False
+        retry_keywords = [
+            "quota", "exhausted", "rate limit", "429", "503", "504", "500",
+            "deadline", "timeout", "overload", "resourceexhausted", "unavailable",
+            "not found", "404", "no longer available"
+        ]
+        return any(keyword in error_msg for keyword in retry_keywords)
 
     def clean_transcript(self, transcript_text):
         prompt = """
@@ -117,7 +140,7 @@ class AiService:
              {"text": "...", "speaker": "..."}
           ],
           "topics": ["...", "...", "..."],
-          "category": "One overarching category (e.g., Technology, Business, Health, Education, Self-Help)"
+          "category": "One overarching category strictly selected from: Health, Technology, Self-Help, Business, Finance, Science, Sports, True Crime, or Society."
         }
         
         CRITICAL RULES FOR GENERATION:
@@ -146,10 +169,10 @@ class AiService:
         - Key Takeaways: Extract the most valuable strategies, lessons or mental models.
         - Action Items: Provide highly specific, immediately applicable practical actions.
         - Quotes: Extract the most impactful verbatim quotes, polish them for readability, and accurately attribute the speaker.
-        - Length:
         
         CRITICAL RULES FOR TOPICS:
         - Generate exactly 3 to 6 topics.
+        - Include primary subject tags (such as Health, Technology, Self-Help, Business, or Finance) where relevant, alongside specific sub-themes (e.g., Neuroscience, AI, Productivity, Investing, Sleep).
         - The topics must be meaningful discussion themes.
         - Each topic should be strictly 1 or 2 words (e.g., Technology, Health, Diabetes). Use 3-4 words ONLY if absolutely necessary.
         - EXPLICITLY EXCLUDE: creator names, channel names, podcast titles, countries, languages, and generic words like 'podcast', 'interview', 'episode', 'show', 'video', 'youtube'.
@@ -179,4 +202,3 @@ class AiService:
                 "category": "Unknown",
                 "status": "FAILED"
             }
-:
