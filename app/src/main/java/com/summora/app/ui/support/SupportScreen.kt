@@ -1,16 +1,24 @@
 package com.summora.app.ui.support
 
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -27,7 +35,8 @@ fun SupportScreen(
     onNavigateBack: () -> Unit
 ) {
     var feedbackText by remember { mutableStateOf("") }
-    var emailText by remember { mutableStateOf("") }
+    val context = LocalContext.current
+    val scrollState = rememberScrollState()
 
     Scaffold(
         contentWindowInsets = WindowInsets(0.dp),
@@ -63,41 +72,60 @@ fun SupportScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues)
+                .imePadding()
+                .verticalScroll(scrollState)
                 .padding(horizontal = 24.dp)
+                .padding(bottom = 32.dp)
         ) {
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(16.dp))
             
-            // Coming soon banner
+            // Direct Support contact card
             Surface(
-                color = ProfileAccentColor.copy(alpha = 0.1f),
-                shape = RoundedCornerShape(12.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, ProfileAccentColor.copy(alpha = 0.3f)),
+                color = ProfileCardColor,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, ProfileBorderColor),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
                     modifier = Modifier.padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Info,
-                        contentDescription = "Info",
-                        tint = ProfileAccentColor,
-                        modifier = Modifier.size(24.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(ProfileAccentColor.copy(alpha = 0.15f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Email,
+                            contentDescription = "Support Email",
+                            tint = ProfileAccentColor,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
                     Spacer(modifier = Modifier.width(16.dp))
-                    Text(
-                        text = "This feature is coming soon. The backend systems are currently being connected.",
-                        fontSize = 14.sp,
-                        lineHeight = 20.sp,
-                        color = ProfilePrimaryText
-                    )
+                    Column {
+                        Text(
+                            text = "Direct Support",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = ProfilePrimaryText
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "support@summora.app",
+                            fontSize = 13.sp,
+                            color = ProfileSecondaryText
+                        )
+                    }
                 }
             }
 
-            Spacer(modifier = Modifier.height(32.dp))
+            Spacer(modifier = Modifier.height(28.dp))
 
             Text(
-                text = "How can we help you today?",
+                text = "How can we help?",
                 fontSize = 24.sp,
                 fontWeight = FontWeight.Bold,
                 color = ProfilePrimaryText
@@ -107,36 +135,9 @@ fun SupportScreen(
             
             Text(
                 text = "Send us your feedback, report a bug, or request a feature.",
-                fontSize = 16.sp,
+                fontSize = 15.sp,
+                lineHeight = 22.sp,
                 color = ProfileSecondaryText
-            )
-
-            Spacer(modifier = Modifier.height(32.dp))
-
-            Text(
-                text = "Email Address",
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                color = ProfileSecondaryText,
-                modifier = Modifier.padding(bottom = 8.dp)
-            )
-
-            OutlinedTextField(
-                value = emailText,
-                onValueChange = { emailText = it },
-                placeholder = { Text("you@example.com", color = ProfileSecondaryText.copy(alpha = 0.5f)) },
-                modifier = Modifier.fillMaxWidth(),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = ProfileAccentColor,
-                    unfocusedBorderColor = ProfileBorderColor,
-                    focusedContainerColor = ProfileCardColor,
-                    unfocusedContainerColor = ProfileCardColor,
-                    focusedTextColor = ProfilePrimaryText,
-                    unfocusedTextColor = ProfilePrimaryText,
-                    cursorColor = ProfileAccentColor
-                ),
-                shape = RoundedCornerShape(12.dp),
-                singleLine = true
             )
 
             Spacer(modifier = Modifier.height(24.dp))
@@ -155,7 +156,7 @@ fun SupportScreen(
                 placeholder = { Text("Tell us what's on your mind...", color = ProfileSecondaryText.copy(alpha = 0.5f)) },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(160.dp),
+                    .height(180.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = ProfileAccentColor,
                     unfocusedBorderColor = ProfileBorderColor,
@@ -168,25 +169,36 @@ fun SupportScreen(
                 shape = RoundedCornerShape(12.dp)
             )
 
-            Spacer(modifier = Modifier.height(32.dp))
+            Spacer(modifier = Modifier.height(28.dp))
 
             Button(
-                onClick = { /* Coming soon */ },
+                onClick = {
+                    val intent = Intent(Intent.ACTION_SENDTO).apply {
+                        data = Uri.parse("mailto:support@summora.app")
+                        putExtra(Intent.EXTRA_SUBJECT, "Summora App Feedback")
+                        putExtra(Intent.EXTRA_TEXT, feedbackText)
+                    }
+                    try {
+                        context.startActivity(Intent.createChooser(intent, "Send Feedback via Email"))
+                    } catch (_: Exception) {
+                    }
+                },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(56.dp),
-                shape = RoundedCornerShape(28.dp),
+                    .height(54.dp),
+                shape = RoundedCornerShape(27.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = ProfileAccentColor,
-                    disabledContainerColor = ProfileAccentColor.copy(alpha = 0.5f)
+                    containerColor = Color.White,
+                    contentColor = Color.Black,
+                    disabledContainerColor = Color(0x33FFFFFF),
+                    disabledContentColor = Color(0x66FFFFFF)
                 ),
-                enabled = false // Disabled because it's coming soon
+                enabled = feedbackText.isNotBlank()
             ) {
                 Text(
                     text = "Send Message",
                     fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
+                    fontWeight = FontWeight.SemiBold
                 )
             }
         }

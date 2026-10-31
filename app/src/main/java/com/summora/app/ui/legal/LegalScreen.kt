@@ -74,15 +74,15 @@ fun LegalScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues),
-            contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 120.dp)
+            contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 32.dp)
         ) {
             item {
                 Text(
-                    text = "Last Updated: July 20, 2026",
+                    text = "Last updated: August 2026",
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium,
                     color = LegalSecondaryText,
-                    modifier = Modifier.padding(bottom = 32.dp)
+                    modifier = Modifier.padding(bottom = 16.dp)
                 )
             }
             
@@ -115,7 +115,7 @@ data class LegalSection(val title: String, val body: String)
 private fun getPrivacyPolicyText(): List<LegalSection> {
     return listOf(
         LegalSection(
-            "Last Updated: August 2026",
+            "Introduction",
             "Welcome to Summora. This Privacy Policy explains how we collect, use, disclose, and protect your information when you use the Summora mobile application (the “Service”). By accessing or using the Service, you agree to the practices described in this Privacy Policy."
         ),
         LegalSection(
@@ -168,7 +168,7 @@ private fun getPrivacyPolicyText(): List<LegalSection> {
 private fun getTermsOfServiceText(): List<LegalSection> {
     return listOf(
         LegalSection(
-            "Last Updated: August 2026",
+            "Introduction",
             "These Terms & Conditions govern your use of the Summora mobile application (the “Service”). By accessing or using the Service, you agree to be bound by these Terms. If you do not agree, please discontinue use of the Service."
         ),
         LegalSection(

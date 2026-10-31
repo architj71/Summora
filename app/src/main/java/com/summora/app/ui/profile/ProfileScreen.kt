@@ -3,12 +3,18 @@ package com.summora.app.ui.profile
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.ui.text.style.TextOverflow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import androidx.compose.foundation.BorderStroke
@@ -102,7 +108,7 @@ fun ProfileScreen(
                     .fillMaxSize()
                     .padding(bottom = paddingValues.calculateBottomPadding())
                     .statusBarsPadding(),
-                contentPadding = PaddingValues(top = 0.dp, bottom = 120.dp)
+                contentPadding = PaddingValues(top = 0.dp, bottom = 24.dp)
             ) {
                 item {
                 Text(
@@ -255,6 +261,17 @@ fun ProfileScreen(
             }
 
             item {
+                val currentThemeName = when (uiState.preferences.theme) {
+                    AppTheme.DARK -> "Dark"
+                    AppTheme.LIGHT -> "Light"
+                    AppTheme.SYSTEM -> "System Default"
+                }
+                val currentDownloadsName = when (uiState.preferences.downloadsPreference) {
+                    DownloadsPreference.WIFI_ONLY -> "Wi-Fi Only"
+                    DownloadsPreference.MOBILE_AND_WIFI -> "Mobile + Wi-Fi"
+                    DownloadsPreference.NEVER -> "Never"
+                }
+
                 ProfileSection(title = "Personalization") {
                     ProfileRowItem(
                         icon = Icons.Default.Language, 
@@ -280,18 +297,14 @@ fun ProfileScreen(
                     ProfileRowItem(
                         icon = Icons.Default.ColorLens, 
                         title = "Appearance", 
-                        value = if (uiState.preferences.theme.name == "SYSTEM" || uiState.preferences.theme.name == "SYSTEM_DEFAULT") "Dark" else uiState.preferences.theme.name.lowercase().replaceFirstChar { it.uppercase() },
+                        value = currentThemeName,
                         onClick = { showThemeDialog = true }
                     )
                     ProfileDivider()
                     ProfileRowItem(
                         icon = Icons.Default.Download, 
                         title = "Downloads", 
-                        value = when(uiState.preferences.downloadsPreference) {
-                            DownloadsPreference.WIFI_ONLY -> "Wi-Fi Only"
-                            DownloadsPreference.MOBILE_AND_WIFI -> "Mobile + Wi-Fi"
-                            DownloadsPreference.NEVER -> "Never"
-                        },
+                        value = currentDownloadsName,
                         onClick = { showDownloadsDialog = true }
                     )
                 }
@@ -371,42 +384,61 @@ fun ProfileScreen(
 
 
         if (showLanguageDialog) {
-            val options = listOf("English", "Spanish", "French", "German", "Japanese")
+            val languageOptions = listOf("English", "Spanish", "French", "German", "Japanese")
             RadioDialog(
                 title = "Select Language",
-                options = options,
+                options = languageOptions,
                 selectedOption = uiState.preferences.language,
-                onOptionSelected = { 
-                    showLanguageDialog = false
-                    showComingSoonMessage() 
+                onOptionSelected = { selected ->
+                    if (selected == "English") {
+                        viewModel.updateLanguage(selected)
+                    } else {
+                        showComingSoonMessage()
+                    }
                 },
                 onDismiss = { showLanguageDialog = false }
             )
         }
 
         if (showThemeDialog) {
-            val options = AppTheme.values().map { it.name }
+            val themeOptions = listOf("Dark", "Light", "System Default")
+            val selectedThemeName = when (uiState.preferences.theme) {
+                AppTheme.DARK -> "Dark"
+                AppTheme.LIGHT -> "Light"
+                AppTheme.SYSTEM -> "System Default"
+            }
             RadioDialog(
                 title = "Appearance",
-                options = options,
-                selectedOption = uiState.preferences.theme.name,
-                onOptionSelected = { 
-                    showThemeDialog = false
-                    showComingSoonMessage() 
+                options = themeOptions,
+                selectedOption = selectedThemeName,
+                onOptionSelected = { selected ->
+                    when (selected) {
+                        "Dark" -> viewModel.updateTheme(AppTheme.DARK)
+                        "System Default" -> viewModel.updateTheme(AppTheme.SYSTEM)
+                        "Light" -> showComingSoonMessage()
+                    }
                 },
                 onDismiss = { showThemeDialog = false }
             )
         }
 
         if (showDownloadsDialog) {
-            val options = DownloadsPreference.values().map { it.name }
+            val downloadsOptions = listOf("Wi-Fi Only", "Mobile + Wi-Fi", "Never")
+            val selectedDownloadsName = when (uiState.preferences.downloadsPreference) {
+                DownloadsPreference.WIFI_ONLY -> "Wi-Fi Only"
+                DownloadsPreference.MOBILE_AND_WIFI -> "Mobile + Wi-Fi"
+                DownloadsPreference.NEVER -> "Never"
+            }
             RadioDialog(
                 title = "Downloads Preference",
-                options = options,
-                selectedOption = uiState.preferences.downloadsPreference.name,
-                onOptionSelected = { 
-                    showDownloadsDialog = false
-                    showComingSoonMessage() 
+                options = downloadsOptions,
+                selectedOption = selectedDownloadsName,
+                onOptionSelected = { selected ->
+                    when (selected) {
+                        "Wi-Fi Only" -> viewModel.updateDownloadsPreference(DownloadsPreference.WIFI_ONLY)
+                        "Never" -> viewModel.updateDownloadsPreference(DownloadsPreference.NEVER)
+                        "Mobile + Wi-Fi" -> showComingSoonMessage()
+                    }
                 },
                 onDismiss = { showDownloadsDialog = false }
             )
@@ -425,21 +457,35 @@ fun ProfileScreen(
 
         AnimatedVisibility(
             visible = showToast,
-            enter = fadeIn(tween(300)) + slideInVertically(tween(300), initialOffsetY = { it / 2 }),
-            exit = fadeOut(tween(300)) + slideOutVertically(tween(300), targetOffsetY = { it / 2 }),
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 100.dp)
+            enter = fadeIn(tween(durationMillis = 220, easing = LinearOutSlowInEasing)) + 
+                    slideInVertically(
+                        animationSpec = tween(durationMillis = 220, easing = LinearOutSlowInEasing),
+                        initialOffsetY = { 32 }
+                    ),
+            exit = fadeOut(tween(durationMillis = 180, easing = FastOutLinearInEasing)) + 
+                   slideOutVertically(
+                       animationSpec = tween(durationMillis = 180, easing = FastOutLinearInEasing),
+                       targetOffsetY = { 20 }
+                   ),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 24.dp)
+                .padding(horizontal = 24.dp)
         ) {
             Surface(
-                color = Color(0xFF1E1E1E),
-                shape = RoundedCornerShape(24.dp),
-                modifier = Modifier.padding(16.dp)
+                color = Color(0xFF26262B),
+                shape = CircleShape,
+                border = BorderStroke(1.dp, Color(0x38FFFFFF)),
+                shadowElevation = 8.dp
             ) {
                 Text(
-                    text = "Coming soon.",
+                    text = "Coming soon",
                     color = Color.White,
                     fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 0.2.sp,
+                    modifier = Modifier.padding(horizontal = 22.dp, vertical = 12.dp)
                 )
             }
         }
@@ -629,16 +675,30 @@ fun InterestsSheet(
             ) {
                 items(availableTopics) { topic ->
                     val isSelected = selectedTopics.contains(topic)
+                    val backgroundColor by animateColorAsState(
+                        targetValue = if (isSelected) Color.White else ProfileBackgroundColor,
+                        animationSpec = tween(durationMillis = 180),
+                        label = "interest_bg"
+                    )
+                    val contentColor by animateColorAsState(
+                        targetValue = if (isSelected) Color(0xFF101010) else ProfilePrimaryText,
+                        animationSpec = tween(durationMillis = 180),
+                        label = "interest_text"
+                    )
+                    val borderColor by animateColorAsState(
+                        targetValue = if (isSelected) Color.White else Color(0x24FFFFFF),
+                        animationSpec = tween(durationMillis = 180),
+                        label = "interest_border"
+                    )
+
                     Surface(
-                        color = if (isSelected) ProfileAccentColor.copy(alpha = 0.2f) else ProfileBackgroundColor,
+                        color = backgroundColor,
                         shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(
-                            width = 1.dp, 
-                            color = if (isSelected) ProfileAccentColor else ProfileBorderColor
-                        ),
+                        border = BorderStroke(1.dp, borderColor),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(56.dp)
+                            .clip(RoundedCornerShape(12.dp))
                             .clickable {
                                 selectedTopics = if (isSelected) {
                                     selectedTopics - topic
@@ -648,14 +708,18 @@ fun InterestsSheet(
                             }
                     ) {
                         Box(
-                            modifier = Modifier.padding(horizontal = 16.dp),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 16.dp),
                             contentAlignment = Alignment.CenterStart
                         ) {
                             Text(
                                 text = topic,
                                 fontSize = 14.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = if (isSelected) ProfileAccentColor else ProfilePrimaryText
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = contentColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
