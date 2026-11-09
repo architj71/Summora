@@ -348,6 +348,22 @@ fun ProfileScreen(
                     }
                 }
             }
+
+            item {
+                Spacer(modifier = Modifier.height(28.dp))
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Summora v${com.summora.app.BuildConfig.VERSION_NAME}",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Normal,
+                        color = ProfileSecondaryText.copy(alpha = 0.35f)
+                    )
+                }
+                Spacer(modifier = Modifier.height(36.dp))
+            }
         }
         
         if (showLogoutDialog) {
