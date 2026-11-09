@@ -98,4 +98,25 @@ class ProfileViewModel @Inject constructor(
     fun signOut() {
         viewModelScope.launch { authRepository.signOut() }
     }
+
+    fun deleteAccount(onSuccess: () -> Unit, onError: (String) -> Unit) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true) }
+            when (val result = authRepository.deleteAccount()) {
+                is AppResult.Success -> {
+                    _uiState.update { it.copy(isLoading = false) }
+                    onSuccess()
+                }
+                is AppResult.Failure -> {
+                    _uiState.update { it.copy(isLoading = false) }
+                    val message = when (val err = result.error) {
+                        is com.summora.core.common.AppError.Remote -> err.message
+                        is com.summora.core.common.AppError.Unauthorized -> "Session expired. Please log in again."
+                        else -> "Failed to delete account. Please try again."
+                    }
+                    onError(message)
+                }
+            }
+        }
+    }
 }

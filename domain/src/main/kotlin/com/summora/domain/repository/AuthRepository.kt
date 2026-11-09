@@ -10,5 +10,6 @@ interface AuthRepository {
     suspend fun signInAnonymously(): AppResult<User>
     suspend fun completeOnboarding(): AppResult<Unit>
     suspend fun signOut()
+    suspend fun deleteAccount(): AppResult<Unit>
     suspend fun updateProfile(displayName: String, interests: List<String>): AppResult<Unit>
 }

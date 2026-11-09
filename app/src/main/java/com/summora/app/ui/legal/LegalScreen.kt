@@ -6,14 +6,18 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 val LegalBackgroundColor = Color(0xFF000000)
 val LegalPrimaryText = Color(0xFFFFFFFF)
@@ -28,7 +32,8 @@ enum class LegalType {
 @Composable
 fun LegalScreen(
     type: LegalType,
-    onNavigateBack: () -> Unit
+    onNavigateBack: () -> Unit,
+    viewModel: LegalViewModel = hiltViewModel()
 ) {
     val title = when (type) {
         LegalType.PRIVACY_POLICY -> "Privacy Policy"
@@ -39,6 +44,10 @@ fun LegalScreen(
         LegalType.PRIVACY_POLICY -> getPrivacyPolicyText()
         LegalType.TERMS_OF_SERVICE -> getTermsOfServiceText()
     }
+
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    var showDeleteDialog by remember { mutableStateOf(false) }
+    var deleteAcknowledged by remember { mutableStateOf(false) }
 
     Scaffold(
         contentWindowInsets = WindowInsets(0.dp),
@@ -106,6 +115,156 @@ fun LegalScreen(
                     )
                 }
             }
+
+            if (type == LegalType.PRIVACY_POLICY) {
+                item {
+                    Spacer(modifier = Modifier.height(32.dp))
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFF141414)),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Text(
+                                text = "Account & Data Deletion",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = LegalPrimaryText
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = "In compliance with privacy regulations, you may request the permanent deletion of your account, saved summaries, and all associated personal data from our servers.",
+                                fontSize = 13.sp,
+                                lineHeight = 19.sp,
+                                color = LegalSecondaryText
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            TextButton(
+                                onClick = { showDeleteDialog = true },
+                                contentPadding = PaddingValues(0.dp)
+                            ) {
+                                Text(
+                                    text = "Delete Summora Account",
+                                    color = Color(0xFFFF6B6B),
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (showDeleteDialog) {
+            val isDeleting = uiState is LegalUiState.Deleting
+            AlertDialog(
+                onDismissRequest = {
+                    if (!isDeleting) {
+                        showDeleteDialog = false
+                        deleteAcknowledged = false
+                        viewModel.resetState()
+                    }
+                },
+                title = {
+                    Text(
+                        text = "Delete your account?",
+                        fontWeight = FontWeight.Bold,
+                        color = LegalPrimaryText
+                    )
+                },
+                text = {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = "This action is permanent and cannot be undone. All your saved podcasts, history, and preferences will be erased forever.",
+                            color = LegalSecondaryText,
+                            fontSize = 14.sp,
+                            lineHeight = 20.sp
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    if (!isDeleting) {
+                                        deleteAcknowledged = !deleteAcknowledged
+                                    }
+                                }
+                        ) {
+                            Checkbox(
+                                checked = deleteAcknowledged,
+                                onCheckedChange = { if (!isDeleting) deleteAcknowledged = it },
+                                colors = CheckboxDefaults.colors(
+                                    checkedColor = Color(0xFFFF5252),
+                                    uncheckedColor = LegalSecondaryText.copy(alpha = 0.6f),
+                                    checkmarkColor = Color.White
+                                )
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "I understand my account data will be permanently deleted",
+                                fontSize = 13.sp,
+                                color = LegalPrimaryText,
+                                lineHeight = 18.sp
+                            )
+                        }
+
+                        if (uiState is LegalUiState.Error) {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Text(
+                                text = (uiState as LegalUiState.Error).message,
+                                color = Color(0xFFFF5252),
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            if (deleteAcknowledged && !isDeleting) {
+                                viewModel.deleteAccount(
+                                    onSuccess = {
+                                        showDeleteDialog = false
+                                        onNavigateBack()
+                                    }
+                                )
+                            }
+                        },
+                        enabled = deleteAcknowledged && !isDeleting
+                    ) {
+                        if (isDeleting) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                color = Color(0xFFFF5252),
+                                strokeWidth = 2.dp
+                            )
+                        } else {
+                            Text(
+                                text = "Delete Account",
+                                color = if (deleteAcknowledged) Color(0xFFFF5252) else LegalSecondaryText.copy(alpha = 0.4f),
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = {
+                            showDeleteDialog = false
+                            deleteAcknowledged = false
+                            viewModel.resetState()
+                        },
+                        enabled = !isDeleting
+                    ) {
+                        Text("Cancel", color = LegalPrimaryText)
+                    }
+                },
+                containerColor = Color(0xFF1E1E1E),
+                titleContentColor = LegalPrimaryText,
+                textContentColor = LegalSecondaryText
+            )
         }
     }
 }

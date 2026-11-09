@@ -140,6 +140,38 @@ class FirebaseAuthRepository @Inject constructor(
         _currentUser.value = null
     }
 
+    override suspend fun deleteAccount(): AppResult<Unit> {
+        return try {
+            val user = auth.currentUser ?: return AppResult.Failure(AppError.Unauthorized)
+            val userId = user.uid
+
+            // Best-effort cleanup of user Firestore data
+            try {
+                val userRef = firestore.collection(FirestorePaths.USERS).document(userId)
+                val subcollections = listOf(FirestorePaths.SAVED, FirestorePaths.FOLLOWING, FirestorePaths.HISTORY)
+                for (sub in subcollections) {
+                    val snapshot = userRef.collection(sub).get().await()
+                    for (doc in snapshot.documents) {
+                        doc.reference.delete().await()
+                    }
+                }
+                userRef.delete().await()
+            } catch (cleanupEx: Exception) {
+                android.util.Log.w("FirebaseAuthRepository", "Failed cleaning user data before account deletion: ${cleanupEx.message}")
+            }
+
+            // Delete Firebase Auth user
+            user.delete().await()
+            preferencesRepository.updateOnboardingCompleted(false)
+            _currentUser.value = null
+            AppResult.Success(Unit)
+        } catch (e: com.google.firebase.auth.FirebaseAuthRecentLoginRequiredException) {
+            AppResult.Failure(AppError.Remote("For security reasons, please log in again before deleting your account."))
+        } catch (e: Exception) {
+            AppResult.Failure(AppError.Unknown(e))
+        }
+    }
+
     override suspend fun updateProfile(displayName: String, interests: List<String>): AppResult<Unit> {
         return try {
             val user = auth.currentUser ?: return AppResult.Failure(AppError.Unauthorized)
