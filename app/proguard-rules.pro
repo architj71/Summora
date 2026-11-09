@@ -25,14 +25,12 @@
 -keep class com.summora.data.firebase.dto.** { *; }
 -keep class com.summora.core.model.** { *; }
 
-# Strip all debug logs
+# Strip verbose/debug logs, preserve warnings and errors
 -assumenosideeffects class android.util.Log {
     public static boolean isLoggable(java.lang.String, int);
     public static int v(...);
     public static int i(...);
-    public static int w(...);
     public static int d(...);
-    public static int e(...);
 }
 
 -assumenosideeffects class kotlin.io.ConsoleKt {
