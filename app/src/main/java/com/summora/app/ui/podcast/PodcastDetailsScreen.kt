@@ -19,12 +19,14 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.CheckCircle
@@ -96,7 +98,7 @@ fun PodcastDetailsScreen(
                 title = { },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = "Back")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },
                 actions = {
@@ -305,14 +307,16 @@ fun PodcastDetailsContent(
         isVisible = true
     }
 
-    LazyColumn(
+    val scrollState = rememberScrollState()
+
+    Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(top = paddingValues.calculateTopPadding()),
-        contentPadding = PaddingValues(bottom = 80.dp)
+            .padding(top = paddingValues.calculateTopPadding())
+            .verticalScroll(scrollState)
+            .padding(bottom = 80.dp)
     ) {
-        item {
-            AsyncImage(
+        AsyncImage(
                 model = podcast.thumbnailUrl,
                 contentDescription = podcast.title,
                 contentScale = ContentScale.Crop,
@@ -348,33 +352,37 @@ fun PodcastDetailsContent(
                         }
                     )
                     if (showMoreButton && !isTitleExpanded) {
-                        Text(
-                            text = "... more",
-                            style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.8f),
-                            modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .background(
-                                    Brush.horizontalGradient(
-                                        listOf(Color.Transparent, MaterialTheme.colorScheme.background, MaterialTheme.colorScheme.background, MaterialTheme.colorScheme.background)
+                        DisableSelection {
+                            Text(
+                                text = "... more",
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.8f),
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            listOf(Color.Transparent, MaterialTheme.colorScheme.background, MaterialTheme.colorScheme.background, MaterialTheme.colorScheme.background)
+                                        )
                                     )
-                                )
-                                .padding(start = 32.dp)
-                        )
+                                    .padding(start = 32.dp)
+                            )
+                        }
                     }
                 }
                 Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "By ${podcast.creatorName}",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { onNavigateToCreator(podcast.creatorId) }
-                        .padding(vertical = 4.dp, horizontal = 2.dp)
-                )
+                DisableSelection {
+                    Text(
+                        text = "By ${podcast.creatorName}",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onNavigateToCreator(podcast.creatorId) }
+                            .padding(vertical = 4.dp, horizontal = 2.dp)
+                    )
+                }
                 
                 Spacer(modifier = Modifier.height(12.dp))
                 DisableSelection {
@@ -403,162 +411,147 @@ fun PodcastDetailsContent(
                     }
                 }
             }
-        }
                     
         if (podcast.tldr.isNotEmpty()) {
-            item {
-                ExpandableSection(title = "About", initiallyExpanded = true) {
-                    Text(
-                        text = podcast.tldr,
-                        style = MaterialTheme.typography.bodyLarge.copy(
-                            fontSize = 16.sp,
-                            lineHeight = 26.sp,
-                            letterSpacing = 0.2.sp
-                        ),
-                        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.85f),
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
-                    )
+            ExpandableSection(title = "About", initiallyExpanded = true) {
+                Text(
+                    text = podcast.tldr,
+                    style = MaterialTheme.typography.bodyLarge.copy(
+                        fontSize = 16.sp,
+                        lineHeight = 26.sp,
+                        letterSpacing = 0.2.sp
+                    ),
+                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.85f),
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                )
+            }
+        }
+
+        if (podcast.summarySections.isNotEmpty()) {
+            ExpandableSection(title = "Summary", initiallyExpanded = true) {
+                val visibleSections = if (showAllSummary) podcast.summarySections else podcast.summarySections.take(2)
+                Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+                    visibleSections.forEach { section ->
+                        PremiumSummaryCard(
+                            title = section.heading,
+                            body = section.content
+                        )
+                    }
+                    
+                    if (!showAllSummary && podcast.summarySections.size > 2) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        DisableSelection {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .clip(RoundedCornerShape(24.dp))
+                                    .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(24.dp))
+                                    .clickable { showAllSummary = true },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "Show all sections",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.8f),
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+                
+        if (podcast.keyTakeaways.isNotEmpty()) {
+            ExpandableSection(title = "Key Takeaways", initiallyExpanded = false) {
+                Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+                    podcast.keyTakeaways.forEachIndexed { index, takeaway ->
+                        PremiumSummaryCard(
+                            body = takeaway,
+                            prefix = {
+                                Text(
+                                    text = "${index + 1}.",
+                                    style = MaterialTheme.typography.bodyLarge.copy(
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                )
+                            }
+                        )
+                    }
                 }
             }
         }
 
-                if (podcast.summarySections.isNotEmpty()) {
-                    item {
-                        ExpandableSection(title = "Summary", initiallyExpanded = true) {
-                            val visibleSections = if (showAllSummary) podcast.summarySections else podcast.summarySections.take(2)
-                            Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
-                                visibleSections.forEach { section ->
-                                    PremiumSummaryCard(
-                                        title = section.heading,
-                                        body = section.content
-                                    )
-                                }
-                                
-                                if (!showAllSummary && podcast.summarySections.size > 2) {
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    DisableSelection {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(48.dp)
-                                                .clip(RoundedCornerShape(24.dp))
-                                                .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(24.dp))
-                                                .clickable { showAllSummary = true },
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text(
-                                                text = "Show all sections",
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.8f),
-                                                fontWeight = FontWeight.SemiBold
-                                            )
-                                        }
-                                    }
-                                }
+        if (podcast.actionItems.isNotEmpty()) {
+            ExpandableSection(title = "Action Items", initiallyExpanded = false) {
+                Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+                    podcast.actionItems.forEach { item ->
+                        PremiumSummaryCard(
+                            body = item,
+                            prefix = {
+                                Icon(
+                                    imageVector = Icons.Default.CheckCircle,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp).offset(y = 2.dp)
+                                )
                             }
-                        }
+                        )
                     }
                 }
-                
-                if (podcast.keyTakeaways.isNotEmpty()) {
-                    item {
-                        ExpandableSection(title = "Key Takeaways", initiallyExpanded = false) {
-                            Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
-                                podcast.keyTakeaways.forEachIndexed { index, takeaway ->
-                                    PremiumSummaryCard(
-                                        body = takeaway,
-                                        prefix = {
-                                            Text(
-                                                text = "${index + 1}.",
-                                                style = MaterialTheme.typography.bodyLarge.copy(
-                                                    fontSize = 16.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = MaterialTheme.colorScheme.primary
-                                                )
-                                            )
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
+            }
+        }
 
-                if (podcast.actionItems.isNotEmpty()) {
-                    item {
-                        ExpandableSection(title = "Action Items", initiallyExpanded = false) {
-                            Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
-                                podcast.actionItems.forEach { item ->
-                                    PremiumSummaryCard(
-                                        body = item,
-                                        prefix = {
-                                            Icon(
-                                                imageVector = Icons.Default.CheckCircle,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(20.dp).offset(y = 2.dp)
-                                            )
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-        
         if (podcast.importantQuotes.isNotEmpty()) {
-            item {
-                ExpandableSection(title = "Important Quotes", initiallyExpanded = false) {
-                    Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
-                        podcast.importantQuotes.forEach { quote ->
-                            QuoteItem(quote)
-                        }
+            ExpandableSection(title = "Important Quotes", initiallyExpanded = false) {
+                Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+                    podcast.importantQuotes.forEach { quote ->
+                        QuoteItem(quote)
                     }
                 }
             }
         }
 
         if (podcast.topics.isNotEmpty()) {
-            item {
-                ExpandableSection(title = "Topics Discussed", initiallyExpanded = false) {
-                    DisableSelection {
-                        @OptIn(ExperimentalLayoutApi::class)
-                        FlowRow(
-                            modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 12.dp, top = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            podcast.topics.forEach { topic ->
-                                com.summora.app.ui.components.PremiumChip(text = topic)
-                            }
+            ExpandableSection(title = "Topics Discussed", initiallyExpanded = false) {
+                DisableSelection {
+                    @OptIn(ExperimentalLayoutApi::class)
+                    FlowRow(
+                        modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 12.dp, top = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        podcast.topics.forEach { topic ->
+                            com.summora.app.ui.components.PremiumChip(text = topic)
                         }
                     }
                 }
             }
         }
 
-        item {
-            Spacer(modifier = Modifier.height(48.dp))
-            DisableSelection {
-                Button(
-                    onClick = onNavigateToAi,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(56.dp)
-                        .padding(horizontal = 24.dp),
-                    shape = RoundedCornerShape(28.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary
-                    )
-                ) {
-                    Icon(Icons.Default.FormatQuote, contentDescription = null)
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Text("Ask AI", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                }
+        Spacer(modifier = Modifier.height(48.dp))
+        DisableSelection {
+            Button(
+                onClick = onNavigateToAi,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(56.dp)
+                    .padding(horizontal = 24.dp),
+                shape = RoundedCornerShape(28.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                )
+            ) {
+                Icon(Icons.Default.FormatQuote, contentDescription = null)
+                Spacer(modifier = Modifier.width(12.dp))
+                Text("Ask AI", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             }
-            Spacer(modifier = Modifier.height(48.dp))
         }
+        Spacer(modifier = Modifier.height(48.dp))
     }
 }
 
@@ -573,12 +566,14 @@ fun QuoteItem(quote: ImportantQuote) {
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.04f))
     ) {
         Row(modifier = Modifier.padding(horizontal = 11.dp, vertical = 14.dp)) {
-            Text(
-                text = "❝",
-                fontSize = 22.sp,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.offset(y = (-2).dp)
-            )
+            DisableSelection {
+                Text(
+                    text = "❝",
+                    fontSize = 22.sp,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.offset(y = (-2).dp)
+                )
+            }
             Spacer(modifier = Modifier.width(10.dp))
             Column {
                 Text(
@@ -635,7 +630,9 @@ fun PremiumSummaryCard(
             }
             Row(verticalAlignment = Alignment.Top) {
                 if (prefix != null) {
-                    prefix()
+                    DisableSelection {
+                        prefix()
+                    }
                     Spacer(modifier = Modifier.width(10.dp))
                 }
                 Text(
@@ -666,26 +663,28 @@ fun ExpandableSection(
     )
 
     Column(modifier = modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable { expanded = !expanded }
-                .padding(vertical = 12.dp, horizontal = 24.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onBackground,
-                modifier = Modifier.weight(1f)
-            )
-            Icon(
-                imageVector = Icons.Default.KeyboardArrowDown,
-                contentDescription = if (expanded) "Collapse" else "Expand",
-                tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f),
-                modifier = Modifier.rotate(rotation)
-            )
+        DisableSelection {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { expanded = !expanded }
+                    .padding(vertical = 12.dp, horizontal = 24.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.weight(1f)
+                )
+                Icon(
+                    imageVector = Icons.Default.KeyboardArrowDown,
+                    contentDescription = if (expanded) "Collapse" else "Expand",
+                    tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f),
+                    modifier = Modifier.rotate(rotation)
+                )
+            }
         }
         
         AnimatedVisibility(
