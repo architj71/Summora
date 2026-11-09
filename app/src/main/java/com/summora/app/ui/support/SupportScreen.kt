@@ -23,10 +23,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.summora.app.ui.profile.ProfileAccentColor
 import com.summora.app.ui.profile.ProfileBackgroundColor
 import com.summora.app.ui.profile.ProfileBorderColor
 import com.summora.app.ui.profile.ProfileCardColor
+import com.summora.app.ui.profile.ProfileDangerColor
 import com.summora.app.ui.profile.ProfilePrimaryText
 import com.summora.app.ui.profile.ProfileSecondaryText
 import kotlinx.coroutines.delay
@@ -35,12 +38,13 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SupportScreen(
-    onNavigateBack: () -> Unit
+    onNavigateBack: () -> Unit,
+    viewModel: SupportViewModel = hiltViewModel()
 ) {
     var feedbackText by remember { mutableStateOf("") }
-    var isSending by remember { mutableStateOf(false) }
-    var isSent by remember { mutableStateOf(false) }
-    val coroutineScope = rememberCoroutineScope()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val isSending = uiState is SupportUiState.Submitting
+    val isSent = uiState is SupportUiState.Success
     val scrollState = rememberScrollState()
 
     Scaffold(
@@ -146,7 +150,7 @@ fun SupportScreen(
 
                     TextButton(
                         onClick = {
-                            isSent = false
+                            viewModel.resetState()
                             feedbackText = ""
                         }
                     ) {
@@ -216,17 +220,22 @@ fun SupportScreen(
                         enabled = !isSending
                     )
 
+                    if (uiState is SupportUiState.Error) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = (uiState as SupportUiState.Error).message,
+                            color = ProfileDangerColor,
+                            fontSize = 13.sp,
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        )
+                    }
+
                     Spacer(modifier = Modifier.height(28.dp))
 
                     Button(
                         onClick = {
                             if (feedbackText.isNotBlank() && !isSending) {
-                                coroutineScope.launch {
-                                    isSending = true
-                                    delay(400)
-                                    isSending = false
-                                    isSent = true
-                                }
+                                viewModel.submitFeedback(feedbackText)
                             }
                         },
                         modifier = Modifier
