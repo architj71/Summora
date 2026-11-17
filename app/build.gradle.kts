@@ -38,6 +38,10 @@ android {
         val geminiApiKeyBackup = properties.getProperty("GEMINI_API_KEY_BACKUP") ?: ""
         buildConfigField("String", "GEMINI_API_KEY_BACKUP", "\"$geminiApiKeyBackup\"")
         
+        // Analytics collection. The debug value below decides debug builds; this one applies to release.
+        // For Firebase DebugView, also run: adb shell setprop debug.firebase.analytics.app com.summora.app
+        manifestPlaceholders["analyticsCollectionEnabled"] = "true"
+
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
             useSupportLibrary = true
@@ -47,6 +51,9 @@ android {
     buildTypes {
         debug {
             versionNameSuffix = "-debug"
+            // Off so your own debug sessions don't count in the real numbers. To test events in
+            // Firebase DebugView, set this to "true" temporarily (and set it back afterwards).
+            manifestPlaceholders["analyticsCollectionEnabled"] = "false"
         }
         release {
             isMinifyEnabled = true
@@ -119,5 +126,7 @@ dependencies {
     implementation(libs.androidx.credentials)
     implementation(libs.androidx.credentials.play.services.auth)
     implementation(libs.googleid)
+
+    implementation(libs.play.review)
 
 }

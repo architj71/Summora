@@ -48,4 +48,8 @@ abstract class RepositoryModule {
     @Binds
     @Singleton
     abstract fun bindPreferencesRepository(implementation: DataStorePreferencesRepository): PreferencesRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindAnalyticsTracker(implementation: com.summora.data.analytics.FirebaseAnalyticsTracker): com.summora.domain.analytics.AnalyticsTracker
 }

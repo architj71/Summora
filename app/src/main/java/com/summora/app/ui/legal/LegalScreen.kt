@@ -279,7 +279,7 @@ private fun getPrivacyPolicyText(): List<LegalSection> {
         ),
         LegalSection(
             "1. Information We Collect",
-            "We may collect information you provide when creating an account, including your name, email address, profile photo, and a unique account identifier. We may also collect information related to your use of the Service, including saved podcasts, followed creators, reading history, preferences, and onboarding status. Limited technical information may be collected automatically to operate, secure, and improve the Service."
+            "We may collect information you provide when creating an account, including your name, email address, profile photo, and a unique account identifier. We may also collect information related to your use of the Service, including saved podcasts, followed creators, reading history, preferences, and onboarding status. Limited technical information may be collected automatically to operate, secure, and improve the Service. This includes app usage events (for example, which summaries are opened, finished, shared, or saved, and when the AI assistant is used), collected through Google Firebase Analytics together with an app instance identifier. We do not collect your advertising ID."
         ),
         LegalSection(
             "2. How We Use Your Information",

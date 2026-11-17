@@ -33,6 +33,7 @@ dependencies {
     implementation(libs.firebase.firestore)
     implementation(libs.firebase.messaging)
     implementation(libs.firebase.crashlytics)
+    implementation(libs.firebase.analytics)
 
     implementation(libs.androidx.credentials)
     implementation(libs.androidx.credentials.play.services.auth)
@@ -56,5 +57,7 @@ dependencies {
     
     // Gemini
     implementation(libs.generativeai)
+
+    testImplementation(libs.junit)
 }
 

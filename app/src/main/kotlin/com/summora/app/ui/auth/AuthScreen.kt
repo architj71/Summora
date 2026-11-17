@@ -44,6 +44,12 @@ import kotlinx.coroutines.launch
 fun AuthScreen(
     onNavigateToHome: () -> Unit,
     onNavigateToOnboarding: () -> Unit,
+    /**
+     * True when opened from inside the app (e.g. "Sign in to save"). The screen then stays put for
+     * an existing guest and only leaves after an explicit sign-in or Skip, calling [onNavigateToHome]
+     * to return to the previous screen. False keeps the launch-flow behaviour.
+     */
+    returnAfterSignIn: Boolean = false,
     viewModel: AuthViewModel = hiltViewModel()
 ) {
     val context = LocalContext.current
@@ -61,6 +67,9 @@ fun AuthScreen(
     }
 
     LaunchedEffect(authState) {
+        // In-app sign-in leaves on SignInState.Success instead (below), after the repository has
+        // finished writing the user's profile, so the guest who opened it is not redirected away.
+        if (returnAfterSignIn) return@LaunchedEffect
         if (authState is AuthState.Authenticated) {
             val user = (authState as AuthState.Authenticated).user
             if (user.onboardingCompleted) {
@@ -72,9 +81,17 @@ fun AuthScreen(
     }
     
     LaunchedEffect(signInState) {
-        if (signInState is SignInState.Error) {
-            Toast.makeText(context, (signInState as SignInState.Error).message, Toast.LENGTH_LONG).show()
+        val state = signInState
+        if (state is SignInState.Error) {
+            Toast.makeText(context, state.message, Toast.LENGTH_LONG).show()
             viewModel.resetSignInState()
+        } else if (returnAfterSignIn && state is SignInState.Success) {
+            // A brand-new Google account still gets onboarding; everyone else returns to where they were.
+            if (!state.user.isAnonymous && !state.user.onboardingCompleted) {
+                onNavigateToOnboarding()
+            } else {
+                onNavigateToHome()
+            }
         }
     }
 
@@ -137,7 +154,14 @@ fun AuthScreen(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null,
                                     enabled = signInState != SignInState.Loading,
-                                    onClick = { viewModel.signInAnonymously() }
+                                    onClick = {
+                                        val isGuestAlready = (authState as? AuthState.Authenticated)?.user?.isAnonymous == true
+                                        if (returnAfterSignIn && isGuestAlready) {
+                                            onNavigateToHome() // keep the existing guest session
+                                        } else {
+                                            viewModel.signInAnonymously()
+                                        }
+                                    }
                                 ),
                             verticalAlignment = Alignment.CenterVertically
                         ) {

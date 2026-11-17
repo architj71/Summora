@@ -5,6 +5,8 @@ import androidx.lifecycle.viewModelScope
 import com.summora.core.common.AppError
 import com.summora.core.common.AppResult
 import com.summora.core.model.User
+import com.summora.domain.analytics.AnalyticsEvent
+import com.summora.domain.analytics.AnalyticsTracker
 import com.summora.domain.repository.AuthRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,13 +26,14 @@ sealed class AuthState {
 sealed class SignInState {
     object Idle : SignInState()
     object Loading : SignInState()
-    object Success : SignInState()
+    data class Success(val user: User) : SignInState()
     data class Error(val message: String) : SignInState()
 }
 
 @HiltViewModel
 class AuthViewModel @Inject constructor(
-    private val authRepository: AuthRepository
+    private val authRepository: AuthRepository,
+    private val analytics: AnalyticsTracker
 ) : ViewModel() {
 
     val authState: StateFlow<AuthState> = authRepository.currentUser
@@ -55,7 +58,8 @@ class AuthViewModel @Inject constructor(
             _signInState.value = SignInState.Loading
             when (val result = authRepository.signInWithGoogle(idToken)) {
                 is AppResult.Success -> {
-                    _signInState.value = SignInState.Success
+                    analytics.log(AnalyticsEvent.Login(AnalyticsEvent.LoginMethod.GOOGLE))
+                    _signInState.value = SignInState.Success(result.value)
                 }
                 is AppResult.Failure -> {
                     val errorMsg = when(val e = result.error) {
@@ -75,7 +79,8 @@ class AuthViewModel @Inject constructor(
             _signInState.value = SignInState.Loading
             when (val result = authRepository.signInAnonymously()) {
                 is AppResult.Success -> {
-                    _signInState.value = SignInState.Success
+                    analytics.log(AnalyticsEvent.Login(AnalyticsEvent.LoginMethod.GUEST))
+                    _signInState.value = SignInState.Success(result.value)
                 }
                 is AppResult.Failure -> {
                     _signInState.value = SignInState.Error(
