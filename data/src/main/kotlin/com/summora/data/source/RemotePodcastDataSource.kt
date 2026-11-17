@@ -4,6 +4,7 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
 import com.summora.core.common.AppError
 import com.summora.core.common.AppResult
+import com.summora.core.common.map
 import com.summora.core.model.Podcast
 import com.summora.data.firebase.FirestorePaths
 import com.summora.data.firebase.mapper.toPodcast
@@ -12,10 +13,17 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
+
+private val SEARCH_STOP_WORDS = setOf(
+    "the", "and", "for", "with", "from", "this", "that", "what", "how", "why", "who",
+    "about", "does", "are", "was", "his", "her", "their", "you", "your", "can", "should",
+    "tell", "explain", "podcast", "podcasts", "episode",
+)
 
 @Singleton
 class RemotePodcastDataSource @Inject constructor(
@@ -77,16 +85,45 @@ class RemotePodcastDataSource @Inject constructor(
         awaitClose { registration.remove() }
     }
 
+    /**
+     * Matches podcasts whose `searchTerms` contain any meaningful word from the query.
+     *
+     * Uses array-contains-any without orderBy so it only needs Firestore's automatic
+     * single-field index (array-contains + orderBy(publishedAt) requires a composite
+     * index that does not exist in production). Ranking happens client-side.
+     */
     override fun search(query: String, limit: Int): Flow<AppResult<List<Podcast>>> {
-        val term = query.trim().lowercase(Locale.ROOT)
-        if (term.isBlank()) return flowOf(AppResult.Success(emptyList()))
+        val tokens = query.lowercase(Locale.ROOT)
+            .split(Regex("[^a-z0-9]+"))
+            .filter { it.length >= 3 && it !in SEARCH_STOP_WORDS }
+            .distinct()
+            .take(10) // array-contains-any accepts at most 10 values
+        if (tokens.isEmpty()) return flowOf(AppResult.Success(emptyList()))
+
+        val resultLimit = limit.coerceIn(1, 50)
+        // Each matched document is a read. Ask AI uses the top 5, so fetching 15 candidates
+        // leaves room for ranking while halving the reads per question.
+        val fetchLimit = (resultLimit * 3).coerceIn(15, 50)
         return observeQuery(
             firestore.collection(FirestorePaths.PODCASTS)
-                .whereArrayContains("searchTerms", term)
-                .orderBy("publishedAt", Query.Direction.DESCENDING)
-                .limit(limit.coerceIn(1, 50).toLong()),
-        )
+                .whereArrayContainsAny("searchTerms", tokens)
+                .limit(fetchLimit.toLong()),
+        ).map { result ->
+            result.map { podcasts -> rankByTokenMatches(podcasts, tokens).take(resultLimit) }
+        }
     }
+
+    private fun rankByTokenMatches(podcasts: List<Podcast>, tokens: List<String>): List<Podcast> =
+        podcasts.sortedWith(
+            compareByDescending<Podcast> { podcast ->
+                val haystack = buildString {
+                    append(podcast.title.lowercase(Locale.ROOT)).append(' ')
+                    podcast.topics.forEach { append(it.lowercase(Locale.ROOT)).append(' ') }
+                    append(podcast.tldr.lowercase(Locale.ROOT))
+                }
+                tokens.count { haystack.contains(it) }
+            }.thenByDescending { it.publishedAtEpochMillis }
+        )
 
     override fun observeTrendingPodcasts(): Flow<AppResult<List<Podcast>>> = observeQuery(
         firestore.collection(FirestorePaths.PODCASTS)

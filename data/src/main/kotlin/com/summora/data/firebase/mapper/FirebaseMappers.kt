@@ -11,8 +11,12 @@ import com.summora.core.model.User
 import com.summora.data.firebase.dto.CreatorDto
 import com.summora.data.firebase.dto.PodcastDto
 
-internal fun DocumentSnapshot.toCreator(): Creator? {
-    val dto = toObject(CreatorDto::class.java) ?: return null
+internal fun DocumentSnapshot.toCreator(): Creator? =
+    toObject(CreatorDto::class.java)?.toCreator(id)
+
+/** Maps a creator from its document fields; also used for search index entries. */
+internal fun CreatorDto.toCreator(id: String): Creator? {
+    val dto = this
     if (dto.name.isBlank()) return null
     val youtubeChannelId = dto.youtubeChannelId.ifBlank { dto.channelId.ifBlank { id } }
     return Creator(
@@ -29,8 +33,12 @@ internal fun DocumentSnapshot.toCreator(): Creator? {
     )
 }
 
-internal fun DocumentSnapshot.toPodcast(): Podcast? {
-    val dto = toObject(PodcastDto::class.java) ?: return null
+internal fun DocumentSnapshot.toPodcast(): Podcast? =
+    toObject(PodcastDto::class.java)?.toPodcast(id)
+
+/** Maps a podcast from its document fields; also used for search index entries. */
+internal fun PodcastDto.toPodcast(id: String): Podcast? {
+    val dto = this
     if (dto.title.isBlank() || dto.creatorId.isBlank()) return null
     return Podcast(
         id = id,
@@ -52,10 +60,20 @@ internal fun DocumentSnapshot.toPodcast(): Podcast? {
             .map { ImportantQuote(text = it.text, speaker = it.speaker) },
         topics = dto.topics.filter(String::isNotBlank),
         category = dto.category.ifBlank { "General" },
-        summaryStatus = runCatching { SummaryStatus.valueOf(dto.summaryStatus) }
-            .getOrDefault(SummaryStatus.PENDING),
+        summaryStatus = dto.summaryStatus.toSummaryStatus(),
         isTrending = dto.isTrending,
     )
+}
+
+/**
+ * The ingestion backend writes "COMPLETED" for finished summaries, while the app
+ * model calls the same state READY. Both spellings are accepted.
+ */
+internal fun String.toSummaryStatus(): SummaryStatus = when (trim().uppercase()) {
+    "COMPLETED", "READY" -> SummaryStatus.READY
+    "PROCESSING" -> SummaryStatus.PROCESSING
+    "FAILED" -> SummaryStatus.FAILED
+    else -> SummaryStatus.PENDING
 }
 
 internal fun FirebaseUser.toDomain(): User = User(

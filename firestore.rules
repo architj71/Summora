@@ -1,12 +1,26 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Publicly readable collections
-    match /podcasts/{document=**} {
+    // Podcast documents (titles, summaries, metadata) are publicly readable
+    match /podcasts/{podcastId} {
+      allow read: if true;
+      allow write: if false; // Only updated by backend/admin
+
+      // Full transcripts are only needed by Ask AI inside the app, where every user is
+      // signed in (Google or anonymous guest). Keep them away from unauthenticated scraping.
+      match /transcript_chunks/{chunkId} {
+        allow read: if request.auth != null;
+        allow write: if false;
+      }
+    }
+    match /creators/{document=**} {
       allow read: if true;
       allow write: if false; // Only updated by backend/admin
     }
-    match /creators/{document=**} {
+
+    // Light copies of the public podcast and creator fields, built by the backend so search
+    // costs 1 read instead of reading every podcast. Nothing here isn't already public.
+    match /search_index/{docId} {
       allow read: if true;
       allow write: if false; // Only updated by backend/admin
     }
@@ -14,16 +28,32 @@ service cloud.firestore {
     // Users can only read and write their own documents and subcollections
     match /users/{userId} {
       allow read, write: if request.auth != null && request.auth.uid == userId;
-      
+
       match /{document=**} {
         allow read, write: if request.auth != null && request.auth.uid == userId;
       }
     }
 
-    // App users can submit feedback/support messages; only backend/admin can read/delete
+    // App users can submit feedback/support messages; only backend/admin can read/delete.
+    // Creates must match the shape written by SupportViewModel and stay within size limits.
     match /feedback/{feedbackId} {
-      allow create: if true;
+      allow create: if isValidFeedback(request.resource.data);
       allow read, update, delete: if false;
+    }
+
+    function isValidFeedback(data) {
+      return data.keys().hasAll(['message', 'userId', 'createdAt'])
+        && data.keys().hasOnly(['message', 'userId', 'userEmail', 'createdAt',
+                                'appVersion', 'buildCode', 'deviceModel', 'osVersion'])
+        && data.message is string && data.message.size() > 0 && data.message.size() <= 5000
+        && data.createdAt == request.time
+        && ((request.auth != null && data.userId == request.auth.uid)
+            || (request.auth == null && data.userId == 'anonymous'))
+        && (!('userEmail' in data) || (data.userEmail is string && data.userEmail.size() <= 320))
+        && (!('appVersion' in data) || (data.appVersion is string && data.appVersion.size() <= 50))
+        && (!('buildCode' in data) || data.buildCode is int)
+        && (!('deviceModel' in data) || (data.deviceModel is string && data.deviceModel.size() <= 200))
+        && (!('osVersion' in data) || (data.osVersion is string && data.osVersion.size() <= 50));
     }
   }
 }

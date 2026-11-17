@@ -9,10 +9,12 @@ import com.summora.core.model.Podcast
 import com.summora.core.model.SearchResults
 import com.summora.core.model.SummaryStatus
 import com.summora.data.firebase.FirestorePaths
+import com.summora.data.firebase.dto.SearchIndexDto
 import com.summora.data.firebase.mapper.toCreator
 import com.summora.data.firebase.mapper.toPodcast
 import com.summora.data.firebase.toAppError
 import com.summora.domain.repository.SearchRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
@@ -24,6 +26,10 @@ import javax.inject.Singleton
 class SearchRepositoryImpl @Inject constructor(
     private val firestore: FirebaseFirestore
 ) : SearchRepository {
+
+    private companion object {
+        const val CACHE_TTL_MILLIS = 60 * 60 * 1000L
+    }
 
     private var isCacheInitialized = false
     private var lastCacheTimeMillis = 0L
@@ -45,11 +51,27 @@ class SearchRepositoryImpl @Inject constructor(
 
     override suspend fun initializeCache(): AppResult<Unit> = cacheMutex.withLock {
         val now = System.currentTimeMillis()
-        // If cache exists and is fresh (within 15 minutes), return immediately
-        if (isCacheInitialized && (now - lastCacheTimeMillis) < 15 * 60 * 1000L && cachedPodcasts.isNotEmpty()) {
+        // If cache exists and is fresh, return immediately. The backend adds episodes at most
+        // every 3 hours, so a 60-minute window keeps search fresh enough.
+        if (isCacheInitialized && (now - lastCacheTimeMillis) < CACHE_TTL_MILLIS && cachedPodcasts.isNotEmpty()) {
             return AppResult.Success(Unit)
         }
 
+        // Preferred: the backend's search index, 1 read for every podcast and creator.
+        val indexed = loadFromSearchIndex()
+        if (indexed != null) {
+            val (creators, podcasts) = indexed
+            cachedCreators.clear()
+            cachedCreators.addAll(creators)
+            cachedPodcasts.clear()
+            cachedPodcasts.addAll(podcasts)
+            isCacheInitialized = true
+            lastCacheTimeMillis = now
+            return AppResult.Success(Unit)
+        }
+
+        // Fallback (index missing, unreadable, or a version this app doesn't know):
+        // read the full collections, one read per document.
         return try {
             val creatorsTask = firestore.collection(FirestorePaths.CREATORS).get()
             val podcastsTask = firestore.collection(FirestorePaths.PODCASTS)
@@ -364,6 +386,35 @@ class SearchRepositoryImpl @Inject constructor(
             .sortedByDescending { it.second }
             .map { it.first }
             .distinctBy { it.id }
+    }
+
+    /**
+     * Reads search_index/podcasts. Returns null when it can't be used, so the caller falls back
+     * to reading the collections: missing document, no permission (rules not deployed yet),
+     * an unknown version, an unreadable shape, or no podcasts in it.
+     */
+    private suspend fun loadFromSearchIndex(): Pair<List<Creator>, List<Podcast>>? = try {
+        val snapshot = firestore.collection(FirestorePaths.SEARCH_INDEX)
+            .document(FirestorePaths.SEARCH_INDEX_PODCASTS)
+            .get()
+            .await()
+        val index = if (snapshot.exists()) snapshot.toObject(SearchIndexDto::class.java) else null
+        if (index == null || index.version != FirestorePaths.SEARCH_INDEX_VERSION) {
+            null
+        } else {
+            val podcasts = index.podcasts
+                .mapNotNull { entry -> entry.id.takeIf(String::isNotBlank)?.let { entry.data.toPodcast(it) } }
+                .sortedByDescending { it.publishedAtEpochMillis }
+            val creators = index.creators
+                .mapNotNull { entry -> entry.id.takeIf(String::isNotBlank)?.let { entry.data.toCreator(it) } }
+                .dedupeByName()
+            if (podcasts.isEmpty()) null else creators to podcasts
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        android.util.Log.w("SearchRepository", "Search index unavailable, reading podcasts instead", e)
+        null
     }
 
     private suspend fun serverFallbackSearch(tokens: List<String>, rawQuery: String): List<Podcast> {
