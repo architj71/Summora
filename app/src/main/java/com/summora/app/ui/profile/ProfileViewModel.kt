@@ -21,6 +21,7 @@ data class ProfileUiState(
     val followingCount: Int = 0,
     val historyCount: Int = 0,
     val preferences: AppPreferences = AppPreferences(),
+    val interests: Set<String> = emptySet(),
     val isLoading: Boolean = false,
     val error: String? = null
 )
@@ -60,7 +61,35 @@ class ProfileViewModel @Inject constructor(
             }.catch { e ->
                 _uiState.update { it.copy(isLoading = false, error = e.message) }
             }.collect { state ->
-                _uiState.value = state
+                // Interests are loaded separately; keep them when the rest of the state refreshes.
+                _uiState.update { current -> state.copy(interests = current.interests) }
+            }
+        }
+
+        // Reload saved interests whenever the signed-in account changes.
+        viewModelScope.launch {
+            authRepository.currentUser
+                .map { it?.id }
+                .distinctUntilChanged()
+                .collectLatest { userId ->
+                    val interests = if (userId == null) {
+                        emptySet()
+                    } else {
+                        (authRepository.getInterests() as? AppResult.Success)?.value?.toSet() ?: emptySet()
+                    }
+                    _uiState.update { it.copy(interests = interests) }
+                }
+        }
+    }
+
+    fun updateInterests(interests: Set<String>) {
+        val previous = _uiState.value.interests
+        _uiState.update { it.copy(interests = interests) }
+        viewModelScope.launch {
+            val result = authRepository.updateInterests(interests.toList())
+            if (result is AppResult.Failure) {
+                // Roll back so the screen never shows a selection that wasn't saved.
+                _uiState.update { it.copy(interests = previous) }
             }
         }
     }
@@ -68,8 +97,8 @@ class ProfileViewModel @Inject constructor(
     fun updateProfile(displayName: String) {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true) }
-            // Mocking interests since we don't have an interests selector fully integrated into user yet
-            val result = authRepository.updateProfile(displayName, emptyList())
+            // Name only: passing null leaves the saved interests untouched.
+            val result = authRepository.updateProfile(displayName)
             _uiState.update { 
                 it.copy(
                     isLoading = false,

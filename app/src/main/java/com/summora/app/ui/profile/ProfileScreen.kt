@@ -89,8 +89,8 @@ fun ProfileScreen(
         }
     }
     
-    // Mock interests state for frontend
-    var selectedInterests by remember { mutableStateOf(setOf("Technology", "Business")) }
+    // Saved per account in Firestore (users/{uid}.interests) via ProfileViewModel.
+    val selectedInterests = uiState.interests
 
     val user = uiState.user
     val isGuest = user?.isAnonymous == true || user == null
@@ -176,8 +176,8 @@ fun ProfileScreen(
                     
                     if (isGuest) {
                         Button(
-                            onClick = { 
-                                viewModel.signOut()
+                            onClick = {
+                                // The in-app sign-in screen keeps the guest session until sign-in succeeds.
                                 onNavigateToAuth()
                             },
                             modifier = Modifier
@@ -326,6 +326,12 @@ fun ProfileScreen(
                     )
                     ProfileDivider()
                     ProfileRowItem(
+                        icon = Icons.Default.StarRate,
+                        title = "Rate Summora",
+                        onClick = { openPlayStoreListing(context) }
+                    )
+                    ProfileDivider()
+                    ProfileRowItem(
                         icon = Icons.Default.PrivacyTip, 
                         title = "Privacy Policy",
                         onClick = { onNavigateToLegal("privacy_policy") }
@@ -464,9 +470,9 @@ fun ProfileScreen(
             InterestsSheet(
                 initialInterests = selectedInterests,
                 onDismiss = { showInterestsSheet = false },
-                onSave = { interests -> 
-                    selectedInterests = interests
-                    showInterestsSheet = false 
+                onSave = { interests ->
+                    viewModel.updateInterests(interests)
+                    showInterestsSheet = false
                 }
             )
         }
@@ -627,6 +633,27 @@ fun ProfileRowItem(
                 tint = ProfileIconMuted,
                 modifier = Modifier.size(16.dp).rotate(chevronRotation)
             )
+        }
+    }
+}
+
+/**
+ * Opens Summora's Play Store page so readers can rate whenever they like. This is a plain
+ * link to the listing, not the in-app rating card: Google asks apps not to put that card
+ * behind a button, because Play may silently decide not to show it.
+ */
+private fun openPlayStoreListing(context: android.content.Context) {
+    val packageName = context.packageName
+    val playApp = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$packageName"))
+        .setPackage("com.android.vending")
+    val browser = Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$packageName"))
+    try {
+        context.startActivity(playApp)
+    } catch (e: android.content.ActivityNotFoundException) {
+        try {
+            context.startActivity(browser)
+        } catch (e: android.content.ActivityNotFoundException) {
+            android.widget.Toast.makeText(context, "Couldn't open the Play Store", android.widget.Toast.LENGTH_SHORT).show()
         }
     }
 }

@@ -11,5 +11,8 @@ interface AuthRepository {
     suspend fun completeOnboarding(): AppResult<Unit>
     suspend fun signOut()
     suspend fun deleteAccount(): AppResult<Unit>
-    suspend fun updateProfile(displayName: String, interests: List<String>): AppResult<Unit>
+    /** Updates the display name. Interests are only written when [interests] is non-null. */
+    suspend fun updateProfile(displayName: String, interests: List<String>? = null): AppResult<Unit>
+    suspend fun getInterests(): AppResult<List<String>>
+    suspend fun updateInterests(interests: List<String>): AppResult<Unit>
 }

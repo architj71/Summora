@@ -172,7 +172,33 @@ class FirebaseAuthRepository @Inject constructor(
         }
     }
 
-    override suspend fun updateProfile(displayName: String, interests: List<String>): AppResult<Unit> {
+    override suspend fun getInterests(): AppResult<List<String>> {
+        return try {
+            val user = auth.currentUser ?: return AppResult.Success(emptyList())
+            val snapshot = firestore.collection(FirestorePaths.USERS).document(user.uid).get().await()
+            val interests = (snapshot.get("interests") as? List<*>)
+                ?.filterIsInstance<String>()
+                ?.filter { it.isNotBlank() }
+                .orEmpty()
+            AppResult.Success(interests)
+        } catch (e: Exception) {
+            AppResult.Failure(e.toAppError())
+        }
+    }
+
+    override suspend fun updateInterests(interests: List<String>): AppResult<Unit> {
+        return try {
+            val user = auth.currentUser ?: return AppResult.Failure(AppError.Unauthorized)
+            firestore.collection(FirestorePaths.USERS).document(user.uid)
+                .set(mapOf("interests" to interests), SetOptions.merge())
+                .await()
+            AppResult.Success(Unit)
+        } catch (e: Exception) {
+            AppResult.Failure(e.toAppError())
+        }
+    }
+
+    override suspend fun updateProfile(displayName: String, interests: List<String>?): AppResult<Unit> {
         return try {
             val user = auth.currentUser ?: return AppResult.Failure(AppError.Unauthorized)
             
@@ -184,15 +210,15 @@ class FirebaseAuthRepository @Inject constructor(
             user.reload().await() // Refresh user data
             _currentUser.value = auth.currentUser?.toDomain() // Trigger UI update
             
-            // Update Firestore user document
+            // Update Firestore user document. Interests are only touched when provided,
+            // so editing the name never wipes previously saved interests.
+            val updates = mutableMapOf<String, Any>("displayName" to displayName)
+            if (interests != null) {
+                updates["interests"] = interests
+            }
             firestore.collection(FirestorePaths.USERS).document(user.uid)
-                .set(
-                    mapOf(
-                        "displayName" to displayName,
-                        "interests" to interests
-                    ),
-                    SetOptions.merge()
-                ).await()
+                .set(updates, SetOptions.merge())
+                .await()
                 
             AppResult.Success(Unit)
         } catch (e: Exception) {
