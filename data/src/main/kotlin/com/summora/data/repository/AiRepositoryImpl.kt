@@ -64,7 +64,7 @@ class AiRepositoryImpl @Inject constructor(
                 systemInstruction = systemInstruction,
                 history = chatHistory,
                 query = query
-            ).timeout(45.seconds).map { response ->
+            ).timeout(NO_RESPONSE_TIMEOUT).map { response ->
                 val finishReason = response.candidates.firstOrNull()?.finishReason?.name
                 if (finishReason == "SAFETY" || finishReason == "BLOCKLIST") {
                     throw Exception("The response was blocked due to safety guidelines.")
@@ -132,14 +132,16 @@ class AiRepositoryImpl @Inject constructor(
         """.trimIndent()
 
         return try {
+            // Explanations are 1-3 sentences, so the faster, cheaper lite model goes first.
             geminiClient.executeChatStream(
-                modelName = "gemini-3.5-flash",
-                fallbackModelName = "gemini-3.5-flash-lite",
+                modelName = "gemini-3.5-flash-lite",
+                fallbackModelName = "gemini-3.5-flash",
                 safetySettings = safetySettings,
                 systemInstruction = systemInstruction,
                 history = emptyList(),
-                query = prompt
-            ).timeout(45.seconds).map { response ->
+                query = prompt,
+                stream = false // short answer: fetch it whole so both sections always arrive
+            ).timeout(NO_RESPONSE_TIMEOUT).map { response ->
                 val finishReason = response.candidates.firstOrNull()?.finishReason?.name
                 if (finishReason == "SAFETY" || finishReason == "BLOCKLIST") {
                     throw Exception("The response was blocked due to safety guidelines.")
@@ -201,21 +203,32 @@ class AiRepositoryImpl @Inject constructor(
     }
 
     private fun extractFriendlyMessage(e: Throwable): String {
-        val msg = e.message ?: return "An unexpected error occurred while communicating with the AI."
+        val msg = e.message ?: return "Something went wrong with the AI. Please try again."
         return when {
-            msg.contains("no longer available", ignoreCase = true) || msg.contains("404", ignoreCase = true) -> 
-                "The AI model is being updated. Please try again shortly."
-            msg.contains("deadline", ignoreCase = true) || msg.contains("timeout", ignoreCase = true) || msg.contains("504", ignoreCase = true) ->
-                "The AI service timed out. Please try again."
-            msg.contains("quota", ignoreCase = true) || msg.contains("exhausted", ignoreCase = true) || msg.contains("429", ignoreCase = true) -> 
-                "The AI service is currently busy. Please try again in a few moments."
-            msg.contains("overload", ignoreCase = true) || msg.contains("503") || msg.contains("Unavailable", ignoreCase = true) ->
-                "The AI model is temporarily busy. Please try again in a moment."
-            msg.contains("Unexpected Response:", ignoreCase = true) || msg.contains("MissingFieldException", ignoreCase = true) -> 
-                "The AI service is experiencing high traffic. Please try again in a few moments."
+            // Only blame the connection when it really is the device's network.
+            e is java.io.IOException || e.cause is java.io.IOException ||
+                msg.contains("Unable to resolve host", ignoreCase = true) ->
+                "Couldn't reach the AI. Please check your internet connection and try again."
             msg.contains("blocked due to safety", ignoreCase = true) ->
                 "The response was filtered due to safety guidelines."
-            else -> "Failed to connect to AI. Please check your connection and try again."
+            msg.contains("no longer available", ignoreCase = true) || msg.contains("404", ignoreCase = true) ->
+                "The AI model is being updated. Please try again shortly."
+            msg.contains("deadline", ignoreCase = true) || msg.contains("timeout", ignoreCase = true) ||
+                msg.contains("timed out", ignoreCase = true) || msg.contains("504", ignoreCase = true) ||
+                msg.contains("quota", ignoreCase = true) || msg.contains("exhausted", ignoreCase = true) ||
+                msg.contains("429", ignoreCase = true) || msg.contains("overload", ignoreCase = true) ||
+                msg.contains("high demand", ignoreCase = true) || msg.contains("503") ||
+                msg.contains("Unavailable", ignoreCase = true) || msg.contains("Unexpected Response:", ignoreCase = true) ->
+                "Summora's AI is very busy right now. Please try again in a minute."
+            else -> "Something went wrong with the AI. Please try again."
         }
+    }
+
+    private companion object {
+        /**
+         * Longest wait with no new part of the answer. Each model/key attempt gives up after
+         * [GeminiFailoverClient.FIRST_CHUNK_TIMEOUT_MS] (12 s), so 60 s lets all four attempts run.
+         */
+        val NO_RESPONSE_TIMEOUT = 60.seconds
     }
 }
