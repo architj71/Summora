@@ -122,8 +122,16 @@ class AiService:
             print(f"Error generating creator bio: {e}")
             return "Exploring fascinating topics and deep conversations."
 
-    def generate_summary(self, transcript_text):
-        prompt = """
+    def generate_summary(self, transcript_text, video_title="", video_description="", creator_name=""):
+        # The title/description spell guest names correctly; the transcript is speech-to-text
+        # and often mangles them ("Vidita Veda" for Vidita Vaidya).
+        episode_info = f"""
+        EPISODE DETAILS (use these to spell people's names correctly):
+        - Title: {video_title or "Unknown"}
+        - Channel / host: {creator_name or "Unknown"}
+        - Description: {(video_description or "")[:1500]}
+        """
+        prompt = episode_info + """
         You are a premium podcast editor. Read the following transcript and output a JSON object containing the exact fields below. Do NOT output any markdown blocks or extra text, just raw JSON.
         
         {
@@ -169,6 +177,7 @@ class AiService:
         - Key Takeaways: Extract the most valuable strategies, lessons or mental models.
         - Action Items: Provide highly specific, immediately applicable practical actions.
         - Quotes: Extract the most impactful verbatim quotes, polish them for readability, and accurately attribute the speaker.
+        - Quote speakers: Use the person's real name exactly as spelled in EPISODE DETAILS (e.g. "Dr Sahar Yousef", "Raj Shamani"). Never use generic labels such as "Host", "Guest", "Speaker" or a job title like "Cognitive Neuroscientist". If you cannot tell who said a line, leave it out.
         
         CRITICAL RULES FOR TOPICS:
         - Generate exactly 3 to 6 topics.

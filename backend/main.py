@@ -8,11 +8,19 @@ from youtube_service import YouTubeService
 from transcript_service import TranscriptService
 from ai_service import AiService
 from firestore_service import FirestoreService
+from reading_time import reading_time_minutes
 
 # Load environment variables
 load_dotenv()
 
 SUMMARY_FIELDS = ["tldr", "summary", "keyTakeaways", "actionItems", "quotes", "topics"]
+
+# Stop ingesting new episodes for a creator once this many have COMPLETED summaries.
+MAX_COMPLETED_PODCASTS_PER_CREATOR = 35
+
+# How often the job runs. Creators post a few times a week at most, so every 3 hours keeps
+# new summaries fresh while using a sixth of the Firestore reads and YouTube quota of 30 minutes.
+RUN_INTERVAL_HOURS = 3
 
 SPAM_TAGS = {
     "podcast", "hindi podcast", "indian podcast", "english podcast", 
@@ -83,8 +91,11 @@ def process_podcasts():
 
     # 1. Fetch configured creators from Firestore
     creators = firestore_svc.get_configured_creators()
-    all_processed_video_ids = firestore_svc.get_all_processed_video_ids()
-    all_completed_video_ids = firestore_svc.get_completed_video_ids()
+    # One read of the podcast index (a full scan only when it's missing or a day old).
+    all_processed_video_ids, all_completed_video_ids, video_ids_by_creator, index_rebuilt = (
+        firestore_svc.load_podcast_index()
+    )
+    saved_podcasts = 0
     print(f"Found {len(creators)} creators in Firestore.")
 
     for creator in creators:
@@ -117,19 +128,19 @@ def process_podcasts():
             continue
 
         # 2. Get already processed videos to avoid duplicates
-        creator_processed_video_ids = firestore_svc.get_processed_video_ids(creator_id)
-        # We only count fully completed podcasts towards the 35 limit
+        creator_processed_video_ids = video_ids_by_creator.get(creator_id, set())
+        # We only count fully completed podcasts towards the per-creator limit
         creator_completed_video_ids = [vid for vid in creator_processed_video_ids if vid in all_completed_video_ids]
         valid_podcasts_count = len(creator_completed_video_ids)
-        
-        if valid_podcasts_count >= 35:
+
+        if valid_podcasts_count >= MAX_COMPLETED_PODCASTS_PER_CREATOR:
             print(f"Creator {creator.get('name')} already has {valid_podcasts_count} COMPLETED podcasts. Skipping.")
             continue
 
         latest_scanned_published_at = creator.get("latestScannedPublishedAt") or creator.get("latestProcessedPublishedAt")
-        
+
         # If we still haven't hit the limit, ignore the last scanned date to dig deeper into their history
-        if valid_podcasts_count < 35:
+        if valid_podcasts_count < MAX_COMPLETED_PODCASTS_PER_CREATOR:
             latest_scanned_published_at = None
 
         # 3. Fetch new videos from YouTube
@@ -145,8 +156,8 @@ def process_podcasts():
         print(f"Found {len(new_videos)} new video candidates for {creator.get('name')}")
 
         for video in new_videos:
-            if valid_podcasts_count >= 35:
-                print(f"Reached 35 podcasts for {creator.get('name')}. Stopping scan.")
+            if valid_podcasts_count >= MAX_COMPLETED_PODCASTS_PER_CREATOR:
+                print(f"Reached {MAX_COMPLETED_PODCASTS_PER_CREATOR} podcasts for {creator.get('name')}. Stopping scan.")
                 break
                 
             video_id = video["youtubeVideoId"]
@@ -217,7 +228,12 @@ def process_podcasts():
             # 5. Generate AI Summary if transcript exists
             if available and transcript_text:
                 print(f"[{video_id}] Generating AI summary...")
-                summary_data = ai_svc.generate_summary(transcript_text)
+                summary_data = ai_svc.generate_summary(
+                    transcript_text,
+                    video_title=video["title"],
+                    video_description=video["description"],
+                    creator_name=creator.get("name", ""),
+                )
 
                 if is_summary_complete(summary_data):
                     podcast_doc["category"] = summary_data.get("category", "General")
@@ -227,18 +243,12 @@ def process_podcasts():
                     podcast_doc["tldr"] = summary_data.get("tldr", "")
                     podcast_doc["summarySections"] = summary_data.get("summary", [])
                     
-                    # Calculate reading time from tldr + summary content (assuming ~200 words per minute)
-                    import math
-                    word_count = len(podcast_doc["tldr"].split())
-                    for section in podcast_doc["summarySections"]:
-                        word_count += len(section.get("heading", "").split())
-                        word_count += len(section.get("content", "").split())
-                    
-                    podcast_doc["readingTimeMinutes"] = max(1, math.ceil(word_count / 200.0))
-                    
                     podcast_doc["keyTakeaways"] = summary_data.get("keyTakeaways", [])
                     podcast_doc["actionItems"] = summary_data.get("actionItems", [])
                     podcast_doc["importantQuotes"] = summary_data.get("quotes", [])
+
+                    # Reading time covers everything on the summary page, not just the summary sections.
+                    podcast_doc["readingTimeMinutes"] = reading_time_minutes(podcast_doc)
                     podcast_doc["summaryStatus"] = "COMPLETED"
                     podcast_doc["searchTerms"] = build_search_terms(
                         video["title"],
@@ -285,6 +295,7 @@ def process_podcasts():
             print(f"[{video_id}] Saving podcast doc to Firestore with category: {podcast_doc.get('category')}")
             firestore_svc.save_podcast(podcast_doc)
             all_processed_video_ids.add(video_id)
+            saved_podcasts += 1
 
         # Update scan cursor for incremental ingestion, even when scanned videos are rejected.
         if newest_scanned_published_at and (
@@ -293,9 +304,21 @@ def process_podcasts():
             creator["latestScannedPublishedAt"] = newest_scanned_published_at
             firestore_svc.save_creator(creator)
 
-    # 7. Update Trending Collection
-    print("Updating trending collection...")
-    firestore_svc.update_trending()
+    # 7. Update trending flags. View counts are only stored when a podcast is saved, so the
+    # ranking can only change after new podcasts (or after the daily index rebuild, which
+    # also catches podcasts added by other scripts).
+    if saved_podcasts or index_rebuilt:
+        print("Updating trending podcasts...")
+        firestore_svc.update_trending()
+    else:
+        print("No new podcasts this run. Trending unchanged.")
+
+    # 8. Update the app's search index (one document the app reads instead of every podcast).
+    # Only written when podcasts or creator details changed.
+    try:
+        firestore_svc.write_search_index(creators)
+    except Exception as e:
+        print(f"Failed to update the search index (the app keeps the previous one): {e}")
     
     print("Job completed.")
 
@@ -303,8 +326,7 @@ if __name__ == "__main__":
     # Run once immediately on startup
     process_podcasts()
     
-    # Schedule every 30 minutes
-    schedule.every(30).minutes.do(process_podcasts)
+    schedule.every(RUN_INTERVAL_HOURS).hours.do(process_podcasts)
     
     print("Scheduler running. Waiting for next job...")
     while True:

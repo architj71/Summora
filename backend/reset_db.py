@@ -34,7 +34,12 @@ def reset_db():
             doc.reference.delete()
             count += 1
         print(f"Deleted {count} old trending documents.")
-        
+
+        # The podcast index describes the podcasts just deleted, so drop it too.
+        firestore_svc.invalidate_podcast_index()
+        firestore_svc.delete_search_index()
+        print("Deleted the podcast and search indexes (rebuilt on the next run).")
+
         print("Database reset complete. Ready to run main.py afresh.")
     except Exception as e:
         print(f"Failed to reset db: {e}")

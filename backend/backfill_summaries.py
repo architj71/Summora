@@ -1,11 +1,11 @@
 import os
 import time
 import re
-import math
 import functools
 from dotenv import load_dotenv
 from ai_service import AiService
 from firestore_service import FirestoreService
+from reading_time import reading_time_minutes
 
 print = functools.partial(print, flush=True)
 
@@ -146,7 +146,12 @@ def backfill():
         print(f"[{video_id}] Generating new summary...")
 
         try:
-            summary_data = ai_svc.generate_summary(transcript_text)
+            summary_data = ai_svc.generate_summary(
+                transcript_text,
+                video_title=podcast_doc.get("title", ""),
+                video_description=podcast_doc.get("description", ""),
+                creator_name=podcast_doc.get("creatorName", ""),
+            )
 
             if not is_summary_complete(summary_data):
                 print(
@@ -177,21 +182,8 @@ def backfill():
             # Replace the old/fetched tags with AI-generated tags
             podcast_doc["tags"] = summary_data.get("tags", [])
 
-            # Calculate reading time
-            word_count = len(podcast_doc["tldr"].split())
-
-            for section in podcast_doc["summarySections"]:
-                word_count += len(
-                    section.get("heading", "").split()
-                )
-                word_count += len(
-                    section.get("content", "").split()
-                )
-
-            podcast_doc["readingTimeMinutes"] = max(
-                1,
-                math.ceil(word_count / 200.0)
-            )
+            # Reading time covers everything on the summary page, not just the summary sections.
+            podcast_doc["readingTimeMinutes"] = reading_time_minutes(podcast_doc)
 
             podcast_doc["summaryStatus"] = "COMPLETED"
             podcast_doc["transcriptAvailable"] = True
