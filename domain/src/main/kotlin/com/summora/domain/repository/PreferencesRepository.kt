@@ -3,6 +3,7 @@ package com.summora.domain.repository
 import com.summora.core.model.AppPreferences
 import com.summora.core.model.AppTheme
 import com.summora.core.model.DownloadsPreference
+import com.summora.domain.review.ReadingProgress
 import kotlinx.coroutines.flow.Flow
 
 interface PreferencesRepository {
@@ -12,4 +13,13 @@ interface PreferencesRepository {
     suspend fun updateDownloadsPreference(preference: DownloadsPreference)
     suspend fun updateNotificationsEnabled(enabled: Boolean)
     suspend fun updateOnboardingCompleted(completed: Boolean)
+
+    /**
+     * Records that [podcastId] was read to the end on [epochDay] (days since 1970 in the
+     * device's time zone) and returns the reading progress on this device so far.
+     */
+    suspend fun recordFinishedSummary(podcastId: String, epochDay: Long): ReadingProgress
+    /** When the rating prompt was last requested (epoch millis), or 0 if never. */
+    suspend fun getLastReviewPromptAt(): Long
+    suspend fun setLastReviewPromptAt(epochMillis: Long)
 }

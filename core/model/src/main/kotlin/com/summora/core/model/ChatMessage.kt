@@ -12,5 +12,7 @@ data class ChatMessage(
     val role: ChatRole,
     val text: String,
     val isStreaming: Boolean = false,
-    val suggestedPodcasts: List<Podcast> = emptyList()
+    val suggestedPodcasts: List<Podcast> = emptyList(),
+    /** True when the AI answer failed, so the chat can offer a way to report the problem. */
+    val isError: Boolean = false
 )

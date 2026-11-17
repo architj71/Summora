@@ -41,6 +41,7 @@ import androidx.compose.foundation.text.selection.TextSelectionColors
 @Composable
 fun AiScreen(
     onNavigateToPodcast: (String) -> Unit = {},
+    onReportProblem: () -> Unit = {},
     viewModel: AiViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -146,7 +147,8 @@ fun AiScreen(
                     items(uiState.messages) { message ->
                         ChatMessageItem(
                             message = message,
-                            onNavigateToPodcast = onNavigateToPodcast
+                            onNavigateToPodcast = onNavigateToPodcast,
+                            onReportProblem = onReportProblem
                         )
                     }
                 }
@@ -264,7 +266,8 @@ fun AiScreen(
 @Composable
 fun ChatMessageItem(
     message: ChatMessage,
-    onNavigateToPodcast: (String) -> Unit
+    onNavigateToPodcast: (String) -> Unit,
+    onReportProblem: () -> Unit = {}
 ) {
     val isUser = message.role == ChatRole.USER
 
@@ -331,6 +334,16 @@ fun ChatMessageItem(
                         }
                     }
                 }
+            }
+        }
+
+        if (!isUser && message.isError) {
+            TextButton(onClick = onReportProblem) {
+                Text(
+                    text = "Report a problem",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
             }
         }
 

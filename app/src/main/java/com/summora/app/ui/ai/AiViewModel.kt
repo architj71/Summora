@@ -3,10 +3,13 @@ package com.summora.app.ui.ai
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.summora.app.ui.review.SessionProblems
 import com.summora.core.common.AppResult
 import com.summora.core.model.ChatMessage
 import com.summora.core.model.ChatRole
 import com.summora.core.model.Podcast
+import com.summora.domain.analytics.AnalyticsEvent
+import com.summora.domain.analytics.AnalyticsTracker
 import com.summora.domain.repository.AiRepository
 import com.summora.domain.repository.PodcastRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -17,6 +20,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 import java.util.Locale
 
@@ -33,7 +37,9 @@ data class AiUiState(
 class AiViewModel @Inject constructor(
     private val savedStateHandle: SavedStateHandle,
     private val aiRepository: AiRepository,
-    private val podcastRepository: PodcastRepository
+    private val podcastRepository: PodcastRepository,
+    private val analytics: AnalyticsTracker,
+    private val sessionProblems: SessionProblems
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(AiUiState())
@@ -64,7 +70,7 @@ class AiViewModel @Inject constructor(
         
         viewModelScope.launch {
             // Load the transcript chunks
-            val chunksResult = podcastRepository.getTranscriptChunks(podcastId).firstOrNull { it is AppResult.Success }
+            val chunksResult = podcastRepository.getTranscriptChunks(podcastId).firstOrNull()
             if (chunksResult is AppResult.Success) {
                 _uiState.value = _uiState.value.copy(transcriptChunks = chunksResult.value)
             }
@@ -112,6 +118,10 @@ class AiViewModel @Inject constructor(
         val currentQuery = _uiState.value.query.trim()
         if (currentQuery.isBlank()) return
 
+        analytics.log(
+            AnalyticsEvent.AskAi(AnalyticsEvent.AskAiSource.CHAT, _uiState.value.contextPodcast?.id)
+        )
+
         stopGenerating()
 
         val userMessage = ChatMessage(role = ChatRole.USER, text = currentQuery)
@@ -134,7 +144,11 @@ class AiViewModel @Inject constructor(
             } else {
                 // General mode: Search Firestore for context
                 try {
-                    val searchResult = podcastRepository.search(currentQuery, limit = 5).firstOrNull { it is AppResult.Success }
+                    // Take the first emission (success or failure) so a failed query can't
+                    // leave the chat waiting forever on a listener that will never succeed.
+                    val searchResult = withTimeoutOrNull(8_000) {
+                        podcastRepository.search(currentQuery, limit = 5).firstOrNull()
+                    }
                     if (searchResult is AppResult.Success) {
                         relevantPodcasts = searchResult.value
                     }
@@ -178,6 +192,7 @@ class AiViewModel @Inject constructor(
                             _uiState.value = _uiState.value.copy(messages = currentMessages)
                         }
                         is AppResult.Failure -> {
+                            sessionProblems.report()
                             val errorMessage = when (val e = aiResult.error) {
                                 is com.summora.core.common.AppError.Remote -> e.message
                                 is com.summora.core.common.AppError.Local -> e.message
@@ -185,7 +200,8 @@ class AiViewModel @Inject constructor(
                             }
                             currentMessages[targetIndex] = currentMessages[targetIndex].copy(
                                 text = accumulatedText + "\n\n**Error:** $errorMessage",
-                                isStreaming = false
+                                isStreaming = false,
+                                isError = true
                             )
                             _uiState.value = _uiState.value.copy(
                                 messages = currentMessages,

@@ -8,9 +8,11 @@ import com.summora.core.model.AppPreferences
 import com.summora.core.model.AppTheme
 import com.summora.core.model.DownloadsPreference
 import com.summora.domain.repository.PreferencesRepository
+import com.summora.domain.review.ReadingProgress
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.io.IOException
 import javax.inject.Inject
@@ -29,6 +31,9 @@ class DataStorePreferencesRepository @Inject constructor(
         val DOWNLOADS_PREF = stringPreferencesKey("downloads_pref")
         val NOTIFICATIONS_ENABLED = booleanPreferencesKey("notifications_enabled")
         val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
+        val FINISHED_SUMMARY_IDS = stringSetPreferencesKey("finished_summary_ids")
+        val FINISHED_SUMMARY_DAYS = stringSetPreferencesKey("finished_summary_days")
+        val LAST_REVIEW_PROMPT_AT = longPreferencesKey("last_review_prompt_at")
     }
 
     override val preferencesFlow: Flow<AppPreferences> = context.dataStore.data
@@ -79,5 +84,38 @@ class DataStorePreferencesRepository @Inject constructor(
         context.dataStore.edit { preferences ->
             preferences[PreferencesKeys.ONBOARDING_COMPLETED] = completed
         }
+    }
+
+    override suspend fun recordFinishedSummary(podcastId: String, epochDay: Long): ReadingProgress {
+        var progress = ReadingProgress(0, 0)
+        context.dataStore.edit { preferences ->
+            val ids = preferences[PreferencesKeys.FINISHED_SUMMARY_IDS].orEmpty().addCapped(podcastId)
+            val days = preferences[PreferencesKeys.FINISHED_SUMMARY_DAYS].orEmpty().addCapped(epochDay.toString())
+            preferences[PreferencesKeys.FINISHED_SUMMARY_IDS] = ids
+            preferences[PreferencesKeys.FINISHED_SUMMARY_DAYS] = days
+            progress = ReadingProgress(finishedSummaries = ids.size, activeDays = days.size)
+        }
+        return progress
+    }
+
+    /** Only small counts matter for the rating prompt, so the sets stop growing at a cap. */
+    private fun Set<String>.addCapped(value: String): Set<String> =
+        if (size >= MAX_TRACKED_READING_ENTRIES || value in this) this else this + value
+
+    override suspend fun getLastReviewPromptAt(): Long {
+        val preferences = context.dataStore.data
+            .catch { exception -> if (exception is IOException) emit(emptyPreferences()) else throw exception }
+            .first()
+        return preferences[PreferencesKeys.LAST_REVIEW_PROMPT_AT] ?: 0L
+    }
+
+    override suspend fun setLastReviewPromptAt(epochMillis: Long) {
+        context.dataStore.edit { preferences ->
+            preferences[PreferencesKeys.LAST_REVIEW_PROMPT_AT] = epochMillis
+        }
+    }
+
+    private companion object {
+        const val MAX_TRACKED_READING_ENTRIES = 20
     }
 }

@@ -44,7 +44,8 @@ fun ContextualAskAiBottomSheet(
     podcastTitle: String,
     onDismiss: () -> Unit,
     onRetry: () -> Unit,
-    onNavigateToAskAi: (String) -> Unit
+    onNavigateToAskAi: (String) -> Unit,
+    onReportProblem: () -> Unit = {}
 ) {
     if (!state.isVisible) return
 
@@ -235,6 +236,13 @@ fun ContextualAskAiBottomSheet(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Retry", color = MaterialTheme.colorScheme.primary)
+                        }
+                        TextButton(onClick = onReportProblem) {
+                            Text(
+                                text = "Report a problem",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color.White.copy(alpha = 0.6f)
+                            )
                         }
                     }
                 }

@@ -50,6 +50,9 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.runtime.CompositionLocalProvider
+import kotlinx.coroutines.flow.filter
+import com.summora.app.ui.review.InAppReview
+import com.summora.app.ui.review.findActivity
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -68,6 +71,8 @@ fun PodcastDetailsScreen(
     onNavigateToAi: () -> Unit,
     onNavigateToAiWithQuery: ((String) -> Unit)? = null,
     onNavigateToCreator: (String) -> Unit,
+    onNavigateToAuth: (() -> Unit)? = null,
+    onReportProblem: () -> Unit = {},
     viewModel: PodcastDetailsViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -90,6 +95,12 @@ fun PodcastDetailsScreen(
         }
     }
 
+    LaunchedEffect(viewModel) {
+        viewModel.requestReview.collect {
+            context.findActivity()?.let { InAppReview.launch(it) }
+        }
+    }
+
     Scaffold(
         contentWindowInsets = WindowInsets(0.dp),
         topBar = {
@@ -109,10 +120,11 @@ fun PodcastDetailsScreen(
                             onClick = {
                                 val shareIntent = Intent().apply {
                                     action = Intent.ACTION_SEND
-                                    putExtra(Intent.EXTRA_TEXT, "Check out this summary of ${podcast.title} on Summora!")
+                                    putExtra(Intent.EXTRA_TEXT, ShareText.build(podcast))
                                     type = "text/plain"
                                 }
                                 context.startActivity(Intent.createChooser(shareIntent, "Share Summary"))
+                                viewModel.onShared(podcast)
                             }
                         ) {
                             Icon(Icons.Default.Share, contentDescription = "Share")
@@ -212,15 +224,32 @@ fun PodcastDetailsScreen(
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center
                     )
                     Spacer(modifier = Modifier.height(24.dp))
-                    Button(
-                        onClick = { 
-                            showAuthBottomSheet = false
-                            // Ideally navigate to auth, but for now we just dismiss or could use a callback
-                        },
-                        modifier = Modifier.fillMaxWidth().height(50.dp),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Text("Got it") // Or "Sign In" with navigation
+                    if (onNavigateToAuth != null) {
+                        Button(
+                            onClick = {
+                                showAuthBottomSheet = false
+                                onNavigateToAuth()
+                            },
+                            modifier = Modifier.fillMaxWidth().height(50.dp),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("Sign in")
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        TextButton(
+                            onClick = { showAuthBottomSheet = false },
+                            modifier = Modifier.fillMaxWidth().height(48.dp)
+                        ) {
+                            Text("Not now", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    } else {
+                        Button(
+                            onClick = { showAuthBottomSheet = false },
+                            modifier = Modifier.fillMaxWidth().height(50.dp),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("Got it")
+                        }
                     }
                 }
             }
@@ -235,11 +264,20 @@ fun PodcastDetailsScreen(
                     CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
                 }
                 is PodcastDetailsUiState.Error -> {
-                    Text(
-                        text = state.message, 
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.align(Alignment.Center)
-                    )
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(horizontal = 24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = state.message,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                        TextButton(onClick = onReportProblem) {
+                            Text("Report a problem")
+                        }
+                    }
                 }
                 is PodcastDetailsUiState.Success -> {
                     // Update state to trigger bottom sheet properly
@@ -268,7 +306,8 @@ fun PodcastDetailsScreen(
                                 podcast = state.podcast,
                                 paddingValues = paddingValues,
                                 onNavigateToAi = onNavigateToAi,
-                                onNavigateToCreator = onNavigateToCreator
+                                onNavigateToCreator = onNavigateToCreator,
+                                onReachedEnd = { viewModel.onSummaryFinished(state.podcast) }
                             )
                         }
                     }
@@ -278,6 +317,10 @@ fun PodcastDetailsScreen(
                         podcastTitle = state.podcast.title,
                         onDismiss = { viewModel.dismissContextualExplanation() },
                         onRetry = { viewModel.retryContextualExplanation(state.podcast) },
+                        onReportProblem = {
+                            viewModel.dismissContextualExplanation()
+                            onReportProblem()
+                        },
                         onNavigateToAskAi = { query ->
                             if (onNavigateToAiWithQuery != null) {
                                 onNavigateToAiWithQuery(query)
@@ -297,7 +340,8 @@ fun PodcastDetailsContent(
     podcast: Podcast, 
     paddingValues: PaddingValues,
     onNavigateToAi: () -> Unit,
-    onNavigateToCreator: (String) -> Unit
+    onNavigateToCreator: (String) -> Unit,
+    onReachedEnd: () -> Unit = {}
 ) {
     var isVisible by remember { mutableStateOf(false) }
     var showAllSummary by remember { mutableStateOf(false) }
@@ -308,6 +352,15 @@ fun PodcastDetailsContent(
     }
 
     val scrollState = rememberScrollState()
+
+    // "Finished" = the reader scrolled to the bottom of a summary long enough to scroll.
+    // The view model logs it once per visit, so repeated hits here are harmless.
+    val latestOnReachedEnd by rememberUpdatedState(onReachedEnd)
+    LaunchedEffect(scrollState) {
+        snapshotFlow { scrollState.maxValue > 0 && scrollState.value >= scrollState.maxValue }
+            .filter { it }
+            .collect { latestOnReachedEnd() }
+    }
 
     Column(
         modifier = Modifier

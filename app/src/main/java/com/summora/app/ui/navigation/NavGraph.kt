@@ -23,6 +23,8 @@ import com.summora.app.ui.splash.SplashScreen
 import com.summora.app.ui.auth.AuthScreen
 import com.summora.app.ui.onboarding.OnboardingScreen
 
+private const val IN_APP_AUTH_ROUTE = "auth/in_app"
+
 @Composable
 fun SummoraNavGraph(
     navController: NavHostController,
@@ -66,6 +68,18 @@ fun SummoraNavGraph(
                         popUpTo("auth") { inclusive = true }
                     }
                 }
+            )
+        }
+        // Sign-in opened from inside the app (Profile, "Sign in to save"): returns to the caller.
+        composable(IN_APP_AUTH_ROUTE) {
+            AuthScreen(
+                onNavigateToHome = { navController.popBackStack() },
+                onNavigateToOnboarding = {
+                    navController.navigate("onboarding") {
+                        popUpTo(IN_APP_AUTH_ROUTE) { inclusive = true }
+                    }
+                },
+                returnAfterSignIn = true
             )
         }
         composable("onboarding") {
@@ -114,6 +128,9 @@ fun SummoraNavGraph(
             AiScreen(
                 onNavigateToPodcast = { podcastId ->
                     navController.navigate("podcast/$podcastId")
+                },
+                onReportProblem = {
+                    navController.navigate("support")
                 }
             )
         }
@@ -153,7 +170,7 @@ fun SummoraNavGraph(
                     navController.navigate("support")
                 },
                 onNavigateToAuth = {
-                    navController.navigate("auth")
+                    navController.navigate(IN_APP_AUTH_ROUTE) { launchSingleTop = true }
                 }
             )
         }
@@ -182,6 +199,12 @@ fun SummoraNavGraph(
                 },
                 onNavigateToCreator = { creatorId ->
                     navController.navigate("creator/$creatorId")
+                },
+                onNavigateToAuth = {
+                    navController.navigate(IN_APP_AUTH_ROUTE) { launchSingleTop = true }
+                },
+                onReportProblem = {
+                    navController.navigate("support")
                 }
             )
         }
