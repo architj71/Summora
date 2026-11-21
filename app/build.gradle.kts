@@ -1,4 +1,3 @@
-import java.util.Properties
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -23,21 +22,14 @@ android {
         applicationId = "com.summora.app"
         minSdk = 24
         targetSdk = 36
-        versionCode = 6
-        versionName = "1.3"
+        versionCode = 7
+        versionName = "2.0"
         buildConfigField("boolean", "FIREBASE_CONFIGURED", hasFirebaseConfig.toString())
 
-        val properties = Properties()
-        val localProperties = rootProject.file("local.properties")
-        if (localProperties.exists()) {
-            properties.load(localProperties.inputStream())
-        }
-        val geminiApiKey = properties.getProperty("GEMINI_API_KEY") ?: ""
-        buildConfigField("String", "GEMINI_API_KEY", "\"$geminiApiKey\"")
-        
-        val geminiApiKeyBackup = properties.getProperty("GEMINI_API_KEY_BACKUP") ?: ""
-        buildConfigField("String", "GEMINI_API_KEY_BACKUP", "\"$geminiApiKeyBackup\"")
-        
+        // Gemini API keys are not built into the app. The app reads them at runtime from the
+        // Firestore document app_config/gemini (see GeminiKeyProvider), so unpacking the APK
+        // reveals no keys and a leaked key can be replaced without an app update.
+
         // Analytics collection. The debug value below decides debug builds; this one applies to release.
         // For Firebase DebugView, also run: adb shell setprop debug.firebase.analytics.app com.summora.app
         manifestPlaceholders["analyticsCollectionEnabled"] = "true"
