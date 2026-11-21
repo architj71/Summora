@@ -112,6 +112,39 @@ class AiViewModel @Inject constructor(
         return scoredChunks.sortedByDescending { it.second }.take(4).map { it.first }
     }
 
+    /**
+     * The answer without the AI's closing "SOURCES: ..." line (see AiRepositoryImpl). While the
+     * answer is still streaming, a half-written marker at the very end is hidden too, so the
+     * reader never sees it appear.
+     */
+    private fun visibleAnswer(raw: String): String {
+        val idx = raw.indexOf(SOURCES_MARKER, ignoreCase = true)
+        if (idx >= 0) return raw.substring(0, idx).trimEnd()
+        for (k in SOURCES_MARKER.length - 1 downTo 3) {
+            if (raw.endsWith(SOURCES_MARKER.take(k), ignoreCase = true)) return raw.dropLast(k).trimEnd()
+        }
+        return raw
+    }
+
+    /** IDs of the library podcasts the AI said it used, in the order it listed them. */
+    private fun citedIds(raw: String): List<String> {
+        val idx = raw.lastIndexOf(SOURCES_MARKER, ignoreCase = true)
+        if (idx < 0) return emptyList()
+        return raw.substring(idx + SOURCES_MARKER.length)
+            .lineSequence().firstOrNull().orEmpty()
+            .split(',')
+            .map { it.trim().trim('[', ']', '`', '*', '.') }
+            .filter { it.isNotEmpty() && !it.equals("none", ignoreCase = true) }
+            .distinct()
+            .take(MAX_SOURCES)
+    }
+
+    private companion object {
+        /** Must match the marker the AI is told to use in AiRepositoryImpl. */
+        const val SOURCES_MARKER = "SOURCES:"
+        const val MAX_SOURCES = 3
+    }
+
     fun submitQuery() {
         if (_uiState.value.isProcessing) return
         
@@ -150,6 +183,8 @@ class AiViewModel @Inject constructor(
                         podcastRepository.search(currentQuery, limit = 5).firstOrNull()
                     }
                     if (searchResult is AppResult.Success) {
+                        // Candidates only: the AI says which ones it actually used (see SOURCES_MARKER),
+                        // and only those are shown as sources.
                         relevantPodcasts = searchResult.value
                     }
                 } catch (e: Exception) {
@@ -162,8 +197,8 @@ class AiViewModel @Inject constructor(
                 id = aiMessageId,
                 role = ChatRole.MODEL,
                 text = "",
-                isStreaming = true,
-                suggestedPodcasts = if (contextPodcast == null) relevantPodcasts else emptyList() // Don't show suggestions if in strict context
+                isStreaming = true
+                // Sources are filled in when the answer finishes, from the podcasts the AI cited.
             )
             
             _uiState.value = _uiState.value.copy(
@@ -187,7 +222,7 @@ class AiViewModel @Inject constructor(
                         is AppResult.Success -> {
                             accumulatedText += aiResult.value
                             currentMessages[targetIndex] = currentMessages[targetIndex].copy(
-                                text = accumulatedText
+                                text = visibleAnswer(accumulatedText)
                             )
                             _uiState.value = _uiState.value.copy(messages = currentMessages)
                         }
@@ -199,7 +234,7 @@ class AiViewModel @Inject constructor(
                                 else -> "An unexpected error occurred"
                             }
                             currentMessages[targetIndex] = currentMessages[targetIndex].copy(
-                                text = accumulatedText + "\n\n**Error:** $errorMessage",
+                                text = visibleAnswer(accumulatedText) + "\n\n**Error:** $errorMessage",
                                 isStreaming = false,
                                 isError = true
                             )
@@ -215,7 +250,19 @@ class AiViewModel @Inject constructor(
             val finalMessages = _uiState.value.messages.toMutableList()
             val finalTargetIndex = finalMessages.indexOfFirst { it.id == aiMessageId }
             if (finalTargetIndex != -1) {
-                finalMessages[finalTargetIndex] = finalMessages[finalTargetIndex].copy(isStreaming = false)
+                val finished = finalMessages[finalTargetIndex]
+                // Show only the library podcasts the AI said it used, in the order it cited them.
+                // None in a single-podcast chat: the podcast being discussed is already on screen.
+                val cited = if (contextPodcast == null && !finished.isError) {
+                    citedIds(accumulatedText).mapNotNull { id -> relevantPodcasts.firstOrNull { it.id == id } }
+                } else {
+                    emptyList()
+                }
+                finalMessages[finalTargetIndex] = finished.copy(
+                    isStreaming = false,
+                    text = if (finished.isError) finished.text else visibleAnswer(accumulatedText),
+                    suggestedPodcasts = cited
+                )
                 _uiState.value = _uiState.value.copy(
                     messages = finalMessages,
                     isProcessing = false
