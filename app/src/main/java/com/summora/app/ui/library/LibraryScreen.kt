@@ -7,6 +7,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
+import com.summora.app.ui.components.BrandSignOff
+import com.summora.app.ui.components.SignOffText
+import com.summora.app.ui.components.signOffAtBottom
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -135,7 +138,7 @@ fun LibraryScreen(
                                 } else {
                                     LazyColumn(
                                         contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 24.dp),
-                                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                                        verticalArrangement = signOffAtBottom(12.dp),
                                         modifier = Modifier.fillMaxSize()
                                     ) {
                                         items(items = state.items, key = { it.podcastId }) { podcast ->
@@ -148,6 +151,7 @@ fun LibraryScreen(
                                                 onCreatorClick = { onNavigateToCreator(podcast.creatorId) }
                                             )
                                         }
+                                        item { BrandSignOff(SignOffText.LIBRARY, Modifier.padding(top = 16.dp)) }
                                     }
                                 }
                             }
@@ -179,7 +183,7 @@ fun LibraryScreen(
                                 } else {
                                     LazyColumn(
                                         contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 24.dp),
-                                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                                        verticalArrangement = signOffAtBottom(16.dp),
                                         modifier = Modifier.fillMaxSize()
                                     ) {
                                         items(items = state.items, key = { it.creatorId }) { creator ->
@@ -188,6 +192,7 @@ fun LibraryScreen(
                                                 onClick = { onNavigateToCreator(creator.creatorId) }
                                             )
                                         }
+                                        item { BrandSignOff(SignOffText.LIBRARY, Modifier.padding(top = 16.dp)) }
                                     }
                                 }
                             }
@@ -230,7 +235,7 @@ fun LibraryScreen(
                                         }
                                         LazyColumn(
                                             contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 24.dp),
-                                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                                            verticalArrangement = signOffAtBottom(12.dp),
                                             modifier = Modifier.fillMaxSize()
                                         ) {
                                             val visibleHistory = state.items.filter { it.podcastId !in pendingDeletions }
@@ -289,6 +294,9 @@ fun LibraryScreen(
                                                         )
                                                     }
                                                 )
+                                            }
+                                            if (visibleHistory.isNotEmpty()) {
+                                                item { BrandSignOff(SignOffText.LIBRARY, Modifier.padding(top = 16.dp)) }
                                             }
                                         }
                                     }

@@ -311,9 +311,25 @@ fun ProfileScreen(
             }
 
             item {
+                ProfileSection(title = "Follow Summora") {
+                    ProfileRowItem(
+                        icon = Icons.Default.PhotoCamera,
+                        title = "Instagram",
+                        onClick = { openLink(context, INSTAGRAM_URL) }
+                    )
+                    ProfileDivider()
+                    ProfileRowItem(
+                        icon = Icons.Default.BusinessCenter,
+                        title = "LinkedIn",
+                        onClick = { openLink(context, LINKEDIN_URL) }
+                    )
+                }
+            }
+
+            item {
                 ProfileSection(title = "Account") {
                     ProfileRowItem(
-                        icon = Icons.Default.WorkspacePremium, 
+                        icon = Icons.Default.WorkspacePremium,
                         title = "Current Plan", 
                         value = "Free",
                         iconTint = ProfileAccentColor
@@ -356,7 +372,12 @@ fun ProfileScreen(
             }
 
             item {
-                Spacer(modifier = Modifier.height(28.dp))
+                // Same sign-off as Home and Library, with the app version below it.
+                com.summora.app.ui.components.BrandSignOff(
+                    com.summora.app.ui.components.SignOffText.PROFILE,
+                    Modifier.padding(start = 20.dp, end = 20.dp, top = 4.dp)
+                )
+                Spacer(modifier = Modifier.height(20.dp))
                 Box(
                     modifier = Modifier.fillMaxWidth(),
                     contentAlignment = Alignment.Center
@@ -634,6 +655,18 @@ fun ProfileRowItem(
                 modifier = Modifier.size(16.dp).rotate(chevronRotation)
             )
         }
+    }
+}
+
+private const val INSTAGRAM_URL = "https://www.instagram.com/summora.app/"
+private const val LINKEDIN_URL = "https://www.linkedin.com/company/summora-app/"
+
+/** Opens a web link; the Instagram or LinkedIn app takes it over if installed. */
+private fun openLink(context: android.content.Context, url: String) {
+    try {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    } catch (e: android.content.ActivityNotFoundException) {
+        android.widget.Toast.makeText(context, "Couldn't open the link", android.widget.Toast.LENGTH_SHORT).show()
     }
 }
 

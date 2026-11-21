@@ -24,6 +24,8 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.summora.app.R
+import com.summora.app.ui.components.BrandSignOff
+import com.summora.app.ui.components.SignOffText
 import com.summora.app.ui.components.PremiumChip
 import com.summora.app.ui.components.PremiumCreatorAvatar
 import com.summora.app.ui.components.PremiumPodcastCard
@@ -62,9 +64,11 @@ fun HomeScreen(
                     )
                 }
                 is HomeUiState.Success -> {
+                    // The feed ends with a brand sign-off, then 32dp so it rests clearly above the
+                    // bottom bar instead of hugging it.
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
+                        contentPadding = PaddingValues(top = 8.dp, bottom = 32.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         item {
@@ -220,13 +224,18 @@ fun HomeScreen(
                                 ) {
                                     items(items = state.latestPodcasts, key = { it.id }) { podcast ->
                                         PremiumPodcastCard(
-                                            podcast = podcast, 
-                                            onClick = { onNavigateToPodcast(podcast.id) }, 
+                                            podcast = podcast,
+                                            onClick = { onNavigateToPodcast(podcast.id) },
                                             isLarge = false
                                         )
                                     }
                                 }
                             }
+                        }
+
+                        // Brand sign-off so the end of the feed feels intentional.
+                        item {
+                            BrandSignOff(SignOffText.HOME, Modifier.padding(start = 24.dp, end = 24.dp, top = 16.dp))
                         }
                     }
                 }
