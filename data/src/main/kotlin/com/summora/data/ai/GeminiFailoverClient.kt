@@ -6,8 +6,6 @@ import com.google.ai.client.generativeai.type.Content
 import com.google.ai.client.generativeai.type.GenerateContentResponse
 import com.google.ai.client.generativeai.type.SafetySetting
 import com.google.ai.client.generativeai.type.ServerException
-import com.summora.core.common.di.GeminiApiKey
-import com.summora.core.common.di.GeminiBackupApiKey
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -19,21 +17,19 @@ import javax.inject.Singleton
 
 @Singleton
 class GeminiFailoverClient @Inject constructor(
-    @GeminiApiKey private val primaryKey: String,
-    @GeminiBackupApiKey private val backupKey: String
+    private val keyProvider: GeminiKeyProvider
 ) {
     private val TAG = "GeminiFailoverClient"
 
     /**
-     * Executes a chat stream, failing over between models and API keys when a retryable
-     * error (quota exceeded, 503 overload, timeout, model unavailability) occurs.
+     * Executes a chat stream, failing over when a retryable error occurs (quota exceeded,
+     * 503 overload, timeout, model unavailable, rejected key).
      *
-     * Each attempt must start answering within [FIRST_CHUNK_TIMEOUT_MS]; a model that hangs is
-     * abandoned quickly instead of using up the caller's whole time budget. What to try next
-     * depends on the error:
-     *  - quota / rate limit (429) is per key, so the same model is retried with the other key;
-     *  - overload (503), timeouts and other server errors are per model, so the other model is
-     *    tried first, since another key would hit the same overloaded model.
+     * Order: the main model with every key in turn, and only when all keys fail, the fallback
+     * (lower) model with every key. So the better model answers whenever any key can reach it.
+     * Each attempt must start answering in time ([MAIN_MODEL_FIRST_CHUNK_TIMEOUT_MS] for the main
+     * model, which can take ~5-12 s to start, [FIRST_CHUNK_TIMEOUT_MS] for the fallback);
+     * a model that hangs is abandoned instead of using up the caller's whole time budget.
      * Every model/key pair is tried at most once.
      */
     fun executeChatStream(
@@ -50,26 +46,32 @@ class GeminiFailoverClient @Inject constructor(
         stream: Boolean = true
     ): Flow<GenerateContentResponse> = flow {
         val models = listOf(modelName, fallbackModelName).filter { it.isNotBlank() }.distinct()
-        val keys = listOf(primaryKey, backupKey).filter { it.isNotBlank() }.distinct()
-        val tried = mutableSetOf<Pair<Int, Int>>()
-        val total = models.size * keys.size
-        var modelIdx = 0
-        var keyIdx = 0
+        // Keys come from Firestore at runtime (see GeminiKeyProvider), in failover order.
+        val keys = keyProvider.keys()
+        if (keys.isEmpty()) throw NoGeminiKeysException()
+        // Main model on every key first, then the lower model on every key.
+        val attempts = models.indices.flatMap { m -> keys.indices.map { k -> m to k } }
         var lastException: Throwable? = null
 
-        while (tried.size < total) {
-            tried += modelIdx to keyIdx
+        for ((attempt, pair) in attempts.withIndex()) {
+            val (modelIdx, keyIdx) = pair
             val currentModel = models[modelIdx]
+            val isMainModel = modelIdx == 0
             var hasEmittedChunk = false
 
             try {
-                Log.d(TAG, "Attempting Gemini call with model $currentModel, key ${keyIdx + 1} (attempt ${tried.size}/$total)")
+                Log.d(TAG, "Attempting Gemini call with model $currentModel, key ${keyIdx + 1} (attempt ${attempt + 1}/${attempts.size})")
                 val chat = createModel(keys[keyIdx], currentModel, safetySettings, systemInstruction).startChat(history)
                 coroutineScope {
                     // Abandon an attempt that hasn't started answering in time.
                     val watchdog = launch {
-                        delay(if (stream) FIRST_CHUNK_TIMEOUT_MS else FULL_RESPONSE_TIMEOUT_MS)
-                        throw FirstChunkTimeoutException(currentModel)
+                        val limit = when {
+                            stream && isMainModel -> MAIN_MODEL_FIRST_CHUNK_TIMEOUT_MS
+                            stream -> FIRST_CHUNK_TIMEOUT_MS
+                            else -> FULL_RESPONSE_TIMEOUT_MS
+                        }
+                        delay(limit)
+                        throw FirstChunkTimeoutException(currentModel, limit)
                     }
                     if (stream) {
                         chat.sendMessageStream(query).collect { response ->
@@ -97,39 +99,30 @@ class GeminiFailoverClient @Inject constructor(
                 }
                 lastException = e
                 Log.w(TAG, "Gemini call failed for model $currentModel, key ${keyIdx + 1} (hasEmitted=$hasEmittedChunk): ${e.message}", e)
+                val keyRejected = isKeyRejected(e)
+                // The key may have been replaced in Firestore: re-read the keys on the next request.
+                if (keyRejected) keyProvider.invalidate()
                 // Once part of an answer is shown, retrying would duplicate it.
-                if (hasEmittedChunk || !isRetryable(e)) throw e
-
-                val next = nextAttempt(modelIdx, keyIdx, models.size, keys.size, isQuotaError(e), tried) ?: break
-                modelIdx = next.first
-                keyIdx = next.second
+                if (hasEmittedChunk || !(keyRejected || isRetryable(e))) throw e
                 delay(RETRY_DELAY_MS)
             }
         }
 
-        throw lastException ?: IllegalStateException("No Gemini API key configured")
+        throw lastException ?: NoGeminiKeysException()
     }
 
-    /** Picks the next untried model/key pair, preferring a new key for quota errors and a new model otherwise. */
-    private fun nextAttempt(
-        modelIdx: Int,
-        keyIdx: Int,
-        modelCount: Int,
-        keyCount: Int,
-        quotaError: Boolean,
-        tried: Set<Pair<Int, Int>>
-    ): Pair<Int, Int>? {
-        // Pairs are (model index, key index).
-        val sameModelOtherKey = modelIdx to (keyIdx + 1) % keyCount
-        val otherModelSameKey = (modelIdx + 1) % modelCount to keyIdx
-        val preferred = if (quotaError) {
-            listOf(sameModelOtherKey, otherModelSameKey)
-        } else {
-            listOf(otherModelSameKey, sameModelOtherKey)
-        }
-        val all = (0 until modelCount).flatMap { m -> (0 until keyCount).map { k -> m to k } }
-        return (preferred + all).firstOrNull { it !in tried }
+    /** A key Gemini refuses outright (invalid, deleted, restricted) rather than a busy model. */
+    private fun isKeyRejected(e: Throwable): Boolean {
+        val msg = e.message.orEmpty()
+        return msg.contains("API key not valid", ignoreCase = true) ||
+            msg.contains("API_KEY_INVALID", ignoreCase = true) ||
+            msg.contains("API key expired", ignoreCase = true) ||
+            msg.contains("PERMISSION_DENIED", ignoreCase = true) ||
+            msg.contains("403")
     }
+
+    /** No keys could be loaded (not signed in, App Check rejected, offline on first use). */
+    class NoGeminiKeysException : Exception("AI keys are unavailable")
 
     private fun isUnparseableChunk(e: Throwable): Boolean {
         val msg = e.message.orEmpty()
@@ -138,20 +131,14 @@ class GeminiFailoverClient @Inject constructor(
             msg.contains("MissingFieldException", ignoreCase = true)
     }
 
-    private fun isQuotaError(e: Throwable): Boolean {
-        val msg = e.message.orEmpty()
-        return msg.contains("429") ||
-            msg.contains("quota", ignoreCase = true) ||
-            msg.contains("exhausted", ignoreCase = true) ||
-            msg.contains("ResourceExhausted", ignoreCase = true) ||
-            msg.contains("rate limit", ignoreCase = true)
-    }
-
-    /** Thrown when a model has not started answering within [FIRST_CHUNK_TIMEOUT_MS]. */
-    class FirstChunkTimeoutException(model: String) :
-        Exception("Timeout: $model did not start answering within ${FIRST_CHUNK_TIMEOUT_MS / 1000}s")
+    /** Thrown when a model has not started answering within its time limit. */
+    class FirstChunkTimeoutException(model: String, limitMs: Long) :
+        Exception("Timeout: $model did not start answering within ${limitMs / 1000}s")
 
     companion object {
+        /** The main model (gemini-3.5-flash) was measured taking 4.5-11.5 s to start answering. */
+        const val MAIN_MODEL_FIRST_CHUNK_TIMEOUT_MS = 20_000L
+        /** The fallback (lite) model normally starts in under a second. */
         const val FIRST_CHUNK_TIMEOUT_MS = 12_000L
         /** For non-streamed calls the whole (short) reply must arrive within this time. */
         const val FULL_RESPONSE_TIMEOUT_MS = 15_000L

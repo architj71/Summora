@@ -14,4 +14,8 @@ internal object FirestorePaths {
     const val SEARCH_INDEX_PODCASTS = "podcasts"
     /** Must match SEARCH_INDEX_VERSION in backend/firestore_service.py. */
     const val SEARCH_INDEX_VERSION = 1L
+
+    /** Runtime app settings. app_config/gemini holds the Gemini API keys (field `keys`). */
+    const val APP_CONFIG = "app_config"
+    const val APP_CONFIG_GEMINI = "gemini"
 }

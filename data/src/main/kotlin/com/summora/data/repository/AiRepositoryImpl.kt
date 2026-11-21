@@ -14,7 +14,6 @@ import com.google.ai.client.generativeai.type.BlockThreshold
 import com.google.ai.client.generativeai.type.HarmCategory
 import com.google.ai.client.generativeai.type.SafetySetting
 import com.summora.core.common.AppError
-import com.summora.core.common.di.GeminiApiKey
 import com.summora.core.model.ChatMessage
 import com.summora.core.model.ChatRole
 import com.summora.data.ai.GeminiFailoverClient
@@ -24,7 +23,6 @@ import kotlinx.coroutines.flow.timeout
 import kotlin.time.Duration.Companion.seconds
 
 class AiRepositoryImpl @Inject constructor(
-    @GeminiApiKey private val apiKey: String,
     private val geminiClient: GeminiFailoverClient
 ) : AiRepository {
 
@@ -33,10 +31,6 @@ class AiRepositoryImpl @Inject constructor(
         history: List<ChatMessage>,
         contextPodcasts: List<Podcast>
     ): Flow<AppResult<String>> {
-        if (apiKey.isBlank()) {
-            return flow { emit(AppResult.Failure(AppError.Local("Gemini API Key is missing. Please check local.properties."))) }
-        }
-
         val safetySettings = listOf(
             SafetySetting(HarmCategory.HARASSMENT, BlockThreshold.ONLY_HIGH),
             SafetySetting(HarmCategory.HATE_SPEECH, BlockThreshold.ONLY_HIGH),
@@ -86,10 +80,6 @@ class AiRepositoryImpl @Inject constructor(
         podcast: Podcast,
         relevantContext: String?
     ): Flow<AppResult<String>> {
-        if (apiKey.isBlank()) {
-            return flow { emit(AppResult.Failure(AppError.Local("Gemini API Key is missing. Please check local.properties."))) }
-        }
-
         val safetySettings = listOf(
             SafetySetting(HarmCategory.HARASSMENT, BlockThreshold.ONLY_HIGH),
             SafetySetting(HarmCategory.HATE_SPEECH, BlockThreshold.ONLY_HIGH),
@@ -203,6 +193,10 @@ class AiRepositoryImpl @Inject constructor(
     }
 
     private fun extractFriendlyMessage(e: Throwable): String {
+        if (e is GeminiFailoverClient.NoGeminiKeysException) {
+            // The keys come from Firestore; this usually means no connection on first use.
+            return "Couldn't connect to Summora's AI. Please check your internet connection and try again."
+        }
         val msg = e.message ?: return "Something went wrong with the AI. Please try again."
         return when {
             // Only blame the connection when it really is the device's network.
@@ -226,9 +220,10 @@ class AiRepositoryImpl @Inject constructor(
 
     private companion object {
         /**
-         * Longest wait with no new part of the answer. Each model/key attempt gives up after
-         * [GeminiFailoverClient.FIRST_CHUNK_TIMEOUT_MS] (12 s), so 60 s lets all four attempts run.
+         * Longest wait with no new part of the answer. With 2 keys, the worst case is two slow
+         * main-model attempts (20 s each) and two slow fallback attempts (12 s each), 64 s in all,
+         * so 75 s lets every attempt run (errors like a quota error come back much faster).
          */
-        val NO_RESPONSE_TIMEOUT = 60.seconds
+        val NO_RESPONSE_TIMEOUT = 75.seconds
     }
 }

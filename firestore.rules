@@ -25,6 +25,14 @@ service cloud.firestore {
       allow write: if false; // Only updated by backend/admin
     }
 
+    // Gemini API keys for the app (field `keys`), read at runtime instead of being built into
+    // the APK. Signed-in users only; with App Check enforced on Firestore, only the genuine app
+    // on a real device can read it. Written only by the owner (set_gemini_keys.py / console).
+    match /app_config/gemini {
+      allow read: if request.auth != null;
+      allow write: if false;
+    }
+
     // Users can only read and write their own documents and subcollections
     match /users/{userId} {
       allow read, write: if request.auth != null && request.auth.uid == userId;
