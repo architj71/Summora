@@ -44,6 +44,8 @@ fun SearchScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+    val recentSearches by viewModel.recentSearches.collectAsStateWithLifecycle()
+    val trendingTopics by viewModel.trendingTopics.collectAsStateWithLifecycle()
     val focusRequester = remember { FocusRequester() }
 
     LaunchedEffect(Unit) {
@@ -64,7 +66,7 @@ fun SearchScreen(
                             .padding(end = 16.dp)
                             .focusRequester(focusRequester),
                         readOnly = false,
-                        onSearch = { /* Handle search if needed */ }
+                        onSearch = { viewModel.saveCurrentSearch() }
                     )
                 },
                 navigationIcon = {
@@ -89,7 +91,13 @@ fun SearchScreen(
         ) {
             when (val state = uiState) {
                 is SearchUiState.Idle -> {
-                    SearchEmptyState(onSuggestionClick = viewModel::onQueryChange)
+                    SearchEmptyState(
+                        recentSearches = recentSearches,
+                        trendingTopics = trendingTopics,
+                        onSuggestionClick = viewModel::onSuggestionClick,
+                        onRemoveRecent = viewModel::removeRecentSearch,
+                        onClearRecent = viewModel::clearRecentSearches
+                    )
                 }
                 is SearchUiState.Loading -> {
                     CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
@@ -119,7 +127,7 @@ fun SearchScreen(
                                     SearchSectionHeader("Topics")
                                 }
                                 items(items = state.results.topics, key = { it }) { topic ->
-                                    TopicItem(topic = topic, onClick = { viewModel.onQueryChange(topic) })
+                                    TopicItem(topic = topic, onClick = { viewModel.onSuggestionClick(topic) })
                                 }
                             }
 
@@ -128,7 +136,10 @@ fun SearchScreen(
                                     SearchSectionHeader("Creators")
                                 }
                                 items(items = state.results.creators, key = { it.id }) { creator ->
-                                    CreatorSearchItem(creator = creator, onClick = { onNavigateToCreator(creator.id) })
+                                    CreatorSearchItem(creator = creator, onClick = {
+                                        viewModel.saveCurrentSearch()
+                                        onNavigateToCreator(creator.id)
+                                    })
                                 }
                             }
 
@@ -140,8 +151,11 @@ fun SearchScreen(
                                     Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                                         PremiumPodcastCard(
                                             podcast = podcast,
-                                            onClick = { onNavigateToPodcast(podcast.id) },
-                                            isLarge = false,
+                                            onClick = {
+                                                viewModel.saveCurrentSearch()
+                                                onNavigateToPodcast(podcast.id)
+                                            },
+                                            isLarge = true,
                                             modifier = Modifier.fillMaxWidth()
                                         )
                                     }
@@ -156,69 +170,100 @@ fun SearchScreen(
 }
 
 @Composable
-fun SearchEmptyState(onSuggestionClick: (String) -> Unit) {
+fun SearchEmptyState(
+    recentSearches: List<String>,
+    trendingTopics: List<String>,
+    onSuggestionClick: (String) -> Unit,
+    onRemoveRecent: (String) -> Unit,
+    onClearRecent: () -> Unit
+) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp)
     ) {
-        item {
-            Text(
-                text = "Recent Searches",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(vertical = 12.dp)
-            )
-        }
-        items(items = listOf("Naval Ravikant", "Productivity", "Startups", "Andrew Huberman"), key = { it }) { query ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onSuggestionClick(query) }
-                    .padding(vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    Icons.Default.History,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f),
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(modifier = Modifier.width(16.dp))
-                Text(
-                    text = query,
-                    style = MaterialTheme.typography.bodyLarge
-                )
+        if (recentSearches.isNotEmpty()) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Recent Searches",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(vertical = 12.dp)
+                    )
+                    TextButton(onClick = onClearRecent) {
+                        Text("Clear")
+                    }
+                }
+            }
+            items(items = recentSearches, key = { "recent_$it" }) { query ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onSuggestionClick(query) }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Default.History,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f),
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(16.dp))
+                    Text(
+                        text = query,
+                        style = MaterialTheme.typography.bodyLarge,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = { onRemoveRecent(query) }) {
+                        Icon(
+                            Icons.Default.Close,
+                            contentDescription = "Remove $query from recent searches",
+                            tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
             }
         }
-        
-        item {
-            Spacer(modifier = Modifier.height(16.dp))
-            Text(
-                text = "Trending Topics",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(vertical = 12.dp)
-            )
-        }
-        items(items = listOf("Mental Models", "Health", "Investing", "Technology"), key = { it }) { query ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onSuggestionClick(query) }
-                    .padding(vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    Icons.Default.TrendingUp,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(modifier = Modifier.width(16.dp))
+
+        if (trendingTopics.isNotEmpty()) {
+            item {
+                if (recentSearches.isNotEmpty()) Spacer(modifier = Modifier.height(16.dp))
                 Text(
-                    text = query,
-                    style = MaterialTheme.typography.bodyLarge
+                    text = "Trending Topics",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(vertical = 12.dp)
                 )
+            }
+            items(items = trendingTopics, key = { "topic_$it" }) { query ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onSuggestionClick(query) }
+                        .padding(vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Default.TrendingUp,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(16.dp))
+                    Text(
+                        text = query,
+                        style = MaterialTheme.typography.bodyLarge
+                    )
+                }
             }
         }
     }

@@ -22,4 +22,14 @@ interface PreferencesRepository {
     /** When the rating prompt was last requested (epoch millis), or 0 if never. */
     suspend fun getLastReviewPromptAt(): Long
     suspend fun setLastReviewPromptAt(epochMillis: Long)
+
+    /** Summaries read to the end on this device (the most recent ones), for Continue Reading. */
+    val recentlyFinishedIdsFlow: Flow<Set<String>>
+
+    /** This device's recent searches, newest first. */
+    val recentSearchesFlow: Flow<List<String>>
+    /** Moves [query] to the top of the recent searches (case-insensitive, no duplicates). */
+    suspend fun addRecentSearch(query: String)
+    suspend fun removeRecentSearch(query: String)
+    suspend fun clearRecentSearches()
 }

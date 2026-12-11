@@ -137,6 +137,8 @@ class FirebaseAuthRepository @Inject constructor(
     override suspend fun signOut() {
         auth.signOut()
         preferencesRepository.updateOnboardingCompleted(false)
+        // Searches are kept on this device; don't show them to the next person who signs in.
+        preferencesRepository.clearRecentSearches()
         _currentUser.value = null
     }
 
@@ -163,6 +165,7 @@ class FirebaseAuthRepository @Inject constructor(
             // Delete Firebase Auth user
             user.delete().await()
             preferencesRepository.updateOnboardingCompleted(false)
+            preferencesRepository.clearRecentSearches()
             _currentUser.value = null
             AppResult.Success(Unit)
         } catch (e: com.google.firebase.auth.FirebaseAuthRecentLoginRequiredException) {

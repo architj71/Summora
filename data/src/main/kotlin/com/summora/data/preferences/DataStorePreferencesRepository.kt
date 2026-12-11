@@ -34,6 +34,10 @@ class DataStorePreferencesRepository @Inject constructor(
         val FINISHED_SUMMARY_IDS = stringSetPreferencesKey("finished_summary_ids")
         val FINISHED_SUMMARY_DAYS = stringSetPreferencesKey("finished_summary_days")
         val LAST_REVIEW_PROMPT_AT = longPreferencesKey("last_review_prompt_at")
+        /** Newline-separated, newest first (a string set would lose the order). */
+        val RECENT_SEARCHES = stringPreferencesKey("recent_searches")
+        /** Newline-separated, newest first; unlike FINISHED_SUMMARY_IDS it keeps the latest ones. */
+        val RECENTLY_FINISHED_IDS = stringPreferencesKey("recently_finished_ids")
     }
 
     override val preferencesFlow: Flow<AppPreferences> = context.dataStore.data
@@ -93,6 +97,11 @@ class DataStorePreferencesRepository @Inject constructor(
             val days = preferences[PreferencesKeys.FINISHED_SUMMARY_DAYS].orEmpty().addCapped(epochDay.toString())
             preferences[PreferencesKeys.FINISHED_SUMMARY_IDS] = ids
             preferences[PreferencesKeys.FINISHED_SUMMARY_DAYS] = days
+            val recent = preferences[PreferencesKeys.RECENTLY_FINISHED_IDS].toSearchList()
+            preferences[PreferencesKeys.RECENTLY_FINISHED_IDS] =
+                (listOf(podcastId) + recent.filterNot { it == podcastId })
+                    .take(MAX_RECENTLY_FINISHED)
+                    .joinToString("\n")
             progress = ReadingProgress(finishedSummaries = ids.size, activeDays = days.size)
         }
         return progress
@@ -115,7 +124,47 @@ class DataStorePreferencesRepository @Inject constructor(
         }
     }
 
+    override val recentlyFinishedIdsFlow: Flow<Set<String>> = context.dataStore.data
+        .catch { exception -> if (exception is IOException) emit(emptyPreferences()) else throw exception }
+        .map { preferences -> preferences[PreferencesKeys.RECENTLY_FINISHED_IDS].toSearchList().toSet() }
+
+    override val recentSearchesFlow: Flow<List<String>> = context.dataStore.data
+        .catch { exception -> if (exception is IOException) emit(emptyPreferences()) else throw exception }
+        .map { preferences -> preferences[PreferencesKeys.RECENT_SEARCHES].toSearchList() }
+
+    override suspend fun addRecentSearch(query: String) {
+        val clean = query.trim().replace('\n', ' ')
+        if (clean.isEmpty()) return
+        editRecentSearches { searches ->
+            (listOf(clean) + searches.filterNot { it.equals(clean, ignoreCase = true) }).take(MAX_RECENT_SEARCHES)
+        }
+    }
+
+    override suspend fun removeRecentSearch(query: String) {
+        editRecentSearches { searches -> searches.filterNot { it == query } }
+    }
+
+    override suspend fun clearRecentSearches() {
+        context.dataStore.edit { preferences -> preferences.remove(PreferencesKeys.RECENT_SEARCHES) }
+    }
+
+    private suspend fun editRecentSearches(change: (List<String>) -> List<String>) {
+        context.dataStore.edit { preferences ->
+            val updated = change(preferences[PreferencesKeys.RECENT_SEARCHES].toSearchList())
+            if (updated.isEmpty()) {
+                preferences.remove(PreferencesKeys.RECENT_SEARCHES)
+            } else {
+                preferences[PreferencesKeys.RECENT_SEARCHES] = updated.joinToString("\n")
+            }
+        }
+    }
+
+    private fun String?.toSearchList(): List<String> =
+        this?.split('\n')?.filter { it.isNotBlank() }.orEmpty()
+
     private companion object {
         const val MAX_TRACKED_READING_ENTRIES = 20
+        const val MAX_RECENT_SEARCHES = 6
+        const val MAX_RECENTLY_FINISHED = 50
     }
 }

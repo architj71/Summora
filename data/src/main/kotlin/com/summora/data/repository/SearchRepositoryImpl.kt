@@ -11,6 +11,7 @@ import com.summora.core.model.SummaryStatus
 import com.summora.data.firebase.FirestorePaths
 import com.summora.data.firebase.dto.SearchIndexDto
 import com.summora.data.firebase.mapper.toCreator
+import com.summora.data.firebase.mapper.toListedPodcast
 import com.summora.data.firebase.mapper.toPodcast
 import com.summora.data.firebase.toAppError
 import com.summora.domain.repository.SearchRepository
@@ -29,6 +30,8 @@ class SearchRepositoryImpl @Inject constructor(
 
     private companion object {
         const val CACHE_TTL_MILLIS = 60 * 60 * 1000L
+        /** How many of the newest summaries "Trending Topics" looks at. */
+        const val TRENDING_TOPIC_PODCASTS = 60
     }
 
     private var isCacheInitialized = false
@@ -82,7 +85,7 @@ class SearchRepositoryImpl @Inject constructor(
             val podcastsSnapshot = podcastsTask.await()
 
             val creators = creatorsSnapshot.documents.mapNotNull { it.toCreator() }.dedupeByName()
-            val podcasts = podcastsSnapshot.documents.mapNotNull { it.toPodcast() }
+            val podcasts = podcastsSnapshot.documents.mapNotNull { it.toListedPodcast() }
 
             cachedCreators.clear()
             cachedCreators.addAll(creators)
@@ -97,7 +100,7 @@ class SearchRepositoryImpl @Inject constructor(
             // Fallback: try fetching podcasts without orderBy in case index or field issues occur
             try {
                 val fallbackPodcastsSnapshot = firestore.collection(FirestorePaths.PODCASTS).get().await()
-                val fallbackPodcasts = fallbackPodcastsSnapshot.documents.mapNotNull { it.toPodcast() }
+                val fallbackPodcasts = fallbackPodcastsSnapshot.documents.mapNotNull { it.toListedPodcast() }
                 if (fallbackPodcasts.isNotEmpty()) {
                     cachedPodcasts.clear()
                     cachedPodcasts.addAll(fallbackPodcasts)
@@ -303,6 +306,30 @@ class SearchRepositoryImpl @Inject constructor(
         )
     }
 
+    override suspend fun trendingTopics(limit: Int): List<String> {
+        if (!isCacheInitialized || cachedPodcasts.isEmpty()) {
+            initializeCache()
+        }
+        val recent = cacheMutex.withLock {
+            cachedPodcasts.sortedByDescending { it.publishedAtEpochMillis }.take(TRENDING_TOPIC_PODCASTS)
+        }
+        // Count each topic once per podcast, case-insensitively, keeping its first spelling.
+        val counts = linkedMapOf<String, Pair<String, Int>>()
+        for (podcast in recent) {
+            podcast.topics.map { it.trim() }.filter { it.isNotEmpty() }
+                .distinctBy { it.lowercase(Locale.ROOT) }
+                .forEach { topic ->
+                    val key = topic.lowercase(Locale.ROOT)
+                    val (label, count) = counts[key] ?: (topic to 0)
+                    counts[key] = label to count + 1
+                }
+        }
+        return counts.values.filter { it.second >= 2 }
+            .sortedByDescending { it.second }
+            .take(limit)
+            .map { it.first }
+    }
+
     override suspend fun getPodcastsByCategory(category: String): List<Podcast> {
         val trimmedCat = category.trim()
         if (trimmedCat.isBlank()) return emptyList()
@@ -403,6 +430,7 @@ class SearchRepositoryImpl @Inject constructor(
             null
         } else {
             val podcasts = index.podcasts
+                .filterNot { it.data.archived }
                 .mapNotNull { entry -> entry.id.takeIf(String::isNotBlank)?.let { entry.data.toPodcast(it) } }
                 .sortedByDescending { it.publishedAtEpochMillis }
             val creators = index.creators
@@ -425,7 +453,7 @@ class SearchRepositoryImpl @Inject constructor(
                 .limit(30)
                 .get()
                 .await()
-            snapshot.documents.mapNotNull { it.toPodcast() }
+            snapshot.documents.mapNotNull { it.toListedPodcast() }
         } catch (_: Exception) {
             emptyList()
         }
