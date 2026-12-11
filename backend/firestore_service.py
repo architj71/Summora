@@ -2,11 +2,30 @@ import firebase_admin
 from firebase_admin import credentials, firestore
 import os
 import time
+from datetime import datetime, timezone
 from pathlib import Path
+
+from google.api_core import exceptions as gexc
+
+# Network hiccups (timeouts, dropped connections) are retried a few times before giving up.
+_RETRYABLE = (gexc.DeadlineExceeded, gexc.ServiceUnavailable, gexc.InternalServerError, ConnectionError)
+_RETRY_DELAYS_SECONDS = (5, 15, 30)
+
+
+def with_retry(action, what):
+    """Runs action(); on a network error waits and tries again (4 attempts in all)."""
+    for delay in _RETRY_DELAYS_SECONDS:
+        try:
+            return action()
+        except _RETRYABLE as e:
+            print(f"Firestore {what} failed ({type(e).__name__}). Retrying in {delay}s...")
+            time.sleep(delay)
+    return action()
 
 INDEX_COLLECTION = "backend_state"
 INDEX_DOCUMENT = "podcast_index"
-INDEX_VERSION = 1
+# v2 adds "a" (archived) to each entry; v3 adds "f" (featured: hand-picked, never archived).
+INDEX_VERSION = 3
 # Rebuild the index from a full scan once a day, to catch podcasts changed by other scripts.
 INDEX_MAX_AGE_SECONDS = 24 * 60 * 60
 
@@ -28,6 +47,36 @@ SEARCH_INDEX_MAX_BYTES = 1_000_000
 _SEARCH_PODCAST_STRINGS = ["creatorId", "creatorName", "youtubeVideoId", "title", "thumbnailUrl", "category", "summaryStatus"]
 _SEARCH_PODCAST_INTS = ["durationSeconds", "readingTimeMinutes"]
 _SEARCH_CREATOR_STRINGS = ["youtubeChannelId", "channelId", "name", "imageUrl", "description"]
+
+# ---- Feeds (read by the app's Home and creator screens) ------------------------------------
+# Lists only need what a podcast card shows, not the ~10 KB summary in each podcast document.
+# The backend writes small precomputed feeds next to the search index (search_index/home and
+# search_index/creator_<creatorId>), so Home and a creator page are 1 small read each instead of
+# 20-35 full documents. Bump FEED_VERSION when the shape changes: the app falls back to its
+# old queries for a version it doesn't know (or a missing feed).
+FEED_VERSION = 1
+HOME_FEED_DOCUMENT = "home"
+CREATOR_FEED_PREFIX = "creator_"
+HOME_LATEST_COUNT = 10
+HOME_TRENDING_COUNT = 10
+HOME_FEATURED_COUNT = 20
+# Most trending podcasts one creator can have, so Trending shows a mix of creators.
+TRENDING_PER_CREATOR = 2
+_CARD_FIELDS = _SEARCH_PODCAST_STRINGS + _SEARCH_PODCAST_INTS + ["publishedAt"]
+
+
+def card_entry(search_entry):
+    """The fields a podcast card shows, taken from a search index entry."""
+    return {field: search_entry[field] for field in _CARD_FIELDS if field in search_entry}
+
+
+def _sort_time(value):
+    """publishedAt as a comparable UTC datetime (missing or naive values handled)."""
+    if value is None:
+        return datetime.min.replace(tzinfo=timezone.utc)
+    if getattr(value, "tzinfo", None) is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value
 
 
 def search_podcast_entry(data):
@@ -166,12 +215,22 @@ class FirestoreService:
         for doc in self.db.collection("podcasts").stream():
             data = doc.to_dict() or {}
             video_id = data.get("youtubeVideoId") or doc.id
+            archived = bool(data.get("archived"))
             if video_id:
-                entries[video_id] = {"c": data.get("creatorId"), "s": data.get("summaryStatus")}
-            search_podcasts[doc.id] = search_podcast_entry(data)
+                entries[video_id] = {
+                    "c": data.get("creatorId"),
+                    "s": data.get("summaryStatus"),
+                    "a": archived,
+                    "f": bool(data.get("featured")),
+                }
+            if not archived:  # archived podcasts stay out of the app's search index
+                search_podcasts[doc.id] = search_podcast_entry(data)
         return entries, search_podcasts
 
     def _write_index(self):
+        with_retry(lambda: self._write_index_once(), "save of podcast index")
+
+    def _write_index_once(self):
         self._index_ref().set({
             "version": INDEX_VERSION,
             "rebuiltAt": self._index_rebuilt_at,
@@ -201,7 +260,12 @@ class FirestoreService:
 
         if is_fresh:
             self._index = {
-                entry["v"]: {"c": entry.get("c"), "s": entry.get("s")}
+                entry["v"]: {
+                    "c": entry.get("c"),
+                    "s": entry.get("s"),
+                    "a": bool(entry.get("a")),
+                    "f": bool(entry.get("f")),
+                }
                 for entry in data.get("entries", [])
                 if entry.get("v")
             }
@@ -275,6 +339,74 @@ class FirestoreService:
         print(f"Search index written: {len(doc['podcasts'])} podcasts, ~{size // 1024} KB.")
         return True
 
+    def write_feeds(self, creators):
+        """
+        Writes the Home feed (latest, trending and featured cards) and one feed per creator (their
+        browsable podcasts, newest first) from the loaded podcasts. Only changed feeds are
+        written. Returns the number of documents written.
+        """
+        if self._search_podcasts is None:
+            raise RuntimeError("load_podcast_index() must run before write_feeds()")
+
+        newest_first = sorted(
+            self._search_podcasts.items(), key=lambda item: _sort_time(item[1].get("publishedAt")), reverse=True
+        )
+
+        def cards(items):
+            return [{"id": podcast_id, "data": card_entry(entry)} for podcast_id, entry in items]
+
+        # Trending flags are kept by update_trending(); order them by views like the ranking.
+        trending_docs = (
+            self.db.collection("podcasts").where("isTrending", "==", True).select(["viewCount"]).stream()
+        )
+        trending_ids = [
+            doc.id for doc in sorted(
+                trending_docs, key=lambda d: _to_int((d.to_dict() or {}).get("viewCount")), reverse=True
+            )
+            if doc.id in self._search_podcasts
+        ][:HOME_TRENDING_COUNT]
+
+        # Featured (hand-picked) episodes for the Must-Listen row: newest first per creator, taking
+        # one from each creator in turn so the row mixes creators.
+        by_creator = {}
+        for podcast_id, entry in newest_first:
+            if (self._index or {}).get(podcast_id, {}).get("f") and entry.get("summaryStatus") == "COMPLETED":
+                by_creator.setdefault(entry.get("creatorId"), []).append((podcast_id, entry))
+        featured = []
+        while any(by_creator.values()) and len(featured) < HOME_FEATURED_COUNT:
+            for queue in by_creator.values():
+                if queue and len(featured) < HOME_FEATURED_COUNT:
+                    featured.append(queue.pop(0))
+
+        feeds = {
+            HOME_FEED_DOCUMENT: {
+                "version": FEED_VERSION,
+                "latest": cards(newest_first[:HOME_LATEST_COUNT]),
+                "trending": cards((pid, self._search_podcasts[pid]) for pid in trending_ids),
+                "featured": cards(featured),
+            }
+        }
+        for creator in creators:
+            creator_id = creator.get("id")
+            if not creator_id:
+                continue
+            feeds[CREATOR_FEED_PREFIX + creator_id] = {
+                "version": FEED_VERSION,
+                "podcasts": cards(item for item in newest_first if item[1].get("creatorId") == creator_id),
+            }
+
+        written = 0
+        for doc_id, feed in feeds.items():
+            ref = self.db.collection(SEARCH_INDEX_COLLECTION).document(doc_id)
+            snapshot = ref.get()
+            if snapshot.exists and snapshot.to_dict() == feed:
+                continue
+            ref.set(feed)
+            written += 1
+        if written:
+            print(f"Feeds written: {written} of {len(feeds)} (Home + {len(feeds) - 1} creators).")
+        return written
+
     def get_podcast(self, podcast_id):
         doc = self.db.collection("podcasts").document(podcast_id).get()
         if doc.exists:
@@ -283,7 +415,8 @@ class FirestoreService:
 
     def save_podcast(self, podcast_data):
         doc_id = podcast_data.get("id")
-        self.db.collection("podcasts").document(doc_id).set(podcast_data, merge=True)
+        ref = self.db.collection("podcasts").document(doc_id)
+        with_retry(lambda: ref.set(podcast_data, merge=True), f"save of podcast {doc_id}")
 
         if self._index is None:
             # Saved by a script that didn't load the index: make the next run rebuild it.
@@ -295,6 +428,8 @@ class FirestoreService:
         self._index[video_id] = {
             "c": podcast_data.get("creatorId", previous.get("c")),
             "s": podcast_data.get("summaryStatus", previous.get("s")),
+            "a": bool(podcast_data.get("archived", previous.get("a", False))),
+            "f": bool(podcast_data.get("featured", previous.get("f", False))),
         }
         self._write_index()
 
@@ -304,27 +439,114 @@ class FirestoreService:
             merged = {**previous_search, **podcast_data}
             self._search_podcasts[doc_id] = search_podcast_entry(merged)
         
+    def archived_video_ids(self):
+        """Video ids archived for being outside their creator's limit (from the loaded index)."""
+        if self._index is None:
+            raise RuntimeError("load_podcast_index() must run before archived_video_ids()")
+        return {video_id for video_id, entry in self._index.items() if entry.get("a")}
+
+    def featured_video_ids(self):
+        """Hand-picked podcasts (added by ingest_videos.py): never archived, outside the limit."""
+        if self._index is None:
+            raise RuntimeError("load_podcast_index() must run before featured_video_ids()")
+        return {video_id for video_id, entry in self._index.items() if entry.get("f")}
+
+    def get_creator_podcasts(self, creator_id):
+        """
+        One creator's podcasts, newest first, as light dicts
+        {"id", "publishedAt", "status", "archived", "featured"}. Uses the existing
+        (creatorId ==, publishedAt desc) index; one read per podcast of that creator.
+        """
+        docs = (
+            self.db.collection("podcasts")
+            .where("creatorId", "==", creator_id)
+            .order_by("publishedAt", direction=firestore.Query.DESCENDING)
+            .select(["publishedAt", "summaryStatus", "archived", "featured"])
+            .stream()
+        )
+        podcasts = []
+        for doc in docs:
+            data = doc.to_dict() or {}
+            podcasts.append({
+                "id": doc.id,
+                "publishedAt": data.get("publishedAt"),
+                "status": data.get("summaryStatus"),
+                "archived": bool(data.get("archived")),
+                "featured": bool(data.get("featured")),
+            })
+        return podcasts
+
+    def archive_podcast(self, podcast_id):
+        """
+        Takes a podcast out of browsing without deleting anything, so Saved and History links
+        keep working: it is flagged `archived` and dropped from trending, the search index and the
+        feeds. Its summary and transcript chunks are kept (about 90 KB, a negligible share of
+        the free 1 GiB), so Ask AI keeps working on it and un-archiving is just clearing the flag.
+        """
+        ref = self.db.collection("podcasts").document(podcast_id)
+        with_retry(lambda: ref.set({
+            "archived": True,
+            "archivedAt": firestore.SERVER_TIMESTAMP,
+            "isTrending": False,
+        }, merge=True), f"archive of {podcast_id}")
+
+        if self._index is not None:
+            entry = self._index.get(podcast_id)
+            if entry is not None:
+                entry["a"] = True
+                self._write_index()
+        else:
+            self.invalidate_podcast_index()
+        if self._search_podcasts is not None:
+            self._search_podcasts.pop(podcast_id, None)
+
+    def archive_beyond_limit(self, creator_id, limit, dry_run=False):
+        """
+        Keeps the creator's `limit` newest COMPLETED podcasts browsable and archives the older
+        ones (see archive_podcast). Featured (hand-picked) podcasts are never archived and don't
+        count toward the limit. Returns the archived (or, with dry_run, would-be archived) ids.
+        """
+        kept = 0
+        overflow = []
+        for podcast in self.get_creator_podcasts(creator_id):
+            if podcast["status"] != "COMPLETED" or podcast["archived"] or podcast["featured"]:
+                continue
+            kept += 1
+            if kept > limit:
+                overflow.append(podcast["id"])
+        if not dry_run:
+            for podcast_id in overflow:
+                self.archive_podcast(podcast_id)
+        return overflow
+
     def save_summary(self, summary_data):
         doc_id = summary_data.get("podcastId")
-        self.db.collection("summaries").document(doc_id).set(summary_data)
-        
+        ref = self.db.collection("summaries").document(doc_id)
+        with_retry(lambda: ref.set(summary_data), f"save of summary {doc_id}")
+
     def save_transcript_chunks(self, podcast_id, chunks):
         chunks_ref = self.db.collection("podcasts").document(podcast_id).collection("transcript_chunks")
-        # Optional: delete existing chunks if updating
-        for doc in chunks_ref.stream():
-            doc.reference.delete()
-            
-        for index, chunk_text in enumerate(chunks):
-            chunk_doc = {
-                "index": index,
-                "text": chunk_text
-            }
-            # Use formatted index for stable ordering like chunk_000, chunk_001
-            chunks_ref.document(f"chunk_{index:03d}").set(chunk_doc)
+
+        # Replace any existing chunks. Writes go in batches (a few round trips instead of one per
+        # chunk), each retried on network errors.
+        existing = with_retry(lambda: [doc.reference for doc in chunks_ref.stream()], "read of old chunks")
+        for start in range(0, len(existing), 400):
+            batch = self.db.batch()
+            for ref in existing[start:start + 400]:
+                batch.delete(ref)
+            with_retry(batch.commit, f"delete of old chunks for {podcast_id}")
+
+        for start in range(0, len(chunks), 400):
+            batch = self.db.batch()
+            for index in range(start, min(start + 400, len(chunks))):
+                # Use formatted index for stable ordering like chunk_000, chunk_001
+                batch.set(chunks_ref.document(f"chunk_{index:03d}"), {"index": index, "text": chunks[index]})
+            with_retry(batch.commit, f"save of chunks for {podcast_id}")
         
     def update_trending(self):
         """
-        Marks the 10 most-viewed of the 50 latest podcasts with isTrending (what the app reads).
+        Marks the 10 most-viewed of the 50 latest podcasts with isTrending (what the app reads),
+        at most TRENDING_PER_CREATOR per creator so one big channel can't fill the whole row.
 
         View counts are only stored when a podcast is saved, so the result can only change after
         new podcasts are added; main.py calls this only then (or after an index rebuild).
@@ -334,11 +556,20 @@ class FirestoreService:
             self.db.collection("podcasts")
             .order_by("publishedAt", direction=firestore.Query.DESCENDING)
             .limit(50)
-            .select(["viewCount"])
+            .select(["viewCount", "archived", "creatorId"])
             .stream()
         )
+        latest = [doc for doc in latest if not (doc.to_dict() or {}).get("archived")]
         ranked = sorted(latest, key=lambda doc: _to_int((doc.to_dict() or {}).get("viewCount")), reverse=True)
-        top_ids = {doc.id for doc in ranked[:10]}
+        top_ids, per_creator = set(), {}
+        for doc in ranked:
+            creator_id = (doc.to_dict() or {}).get("creatorId")
+            if per_creator.get(creator_id, 0) >= TRENDING_PER_CREATOR:
+                continue
+            per_creator[creator_id] = per_creator.get(creator_id, 0) + 1
+            top_ids.add(doc.id)
+            if len(top_ids) == 10:
+                break
 
         # Only write the differences.
         previous_ids = {
