@@ -464,8 +464,7 @@ fun CreatorHeader(
 
 @Composable
 fun PodcastItem(podcast: Podcast, onClick: () -> Unit) {
-    val formatter = SimpleDateFormat("MMM d", Locale.getDefault())
-    val dateString = formatter.format(Date(podcast.publishedAtEpochMillis))
+    val dateString = remember(podcast.publishedAtEpochMillis) { episodeDate(podcast.publishedAtEpochMillis) }
 
     val interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
@@ -507,7 +506,8 @@ fun PodcastItem(podcast: Podcast, onClick: () -> Unit) {
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "${podcast.durationSeconds / 60} min • $dateString • ${podcast.readingTimeMinutes} min read",
+                    // Reading time first (the point of Summora), then the date, then the episode length.
+                    text = "${podcast.readingTimeMinutes} min read • $dateString • ${episodeLength(podcast.durationSeconds)}",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -612,4 +612,18 @@ fun formatSubscribers(countStr: String): String {
         count >= 1_000 -> String.format(Locale.getDefault(), "%.1fK", count / 1_000.0).replace(".0K", "K")
         else -> count.toString()
     }
+}
+
+/** "Mar 5" for this year's episodes, "Mar 2025" for older ones (the day matters less then). */
+private fun episodeDate(epochMillis: Long): String {
+    val published = java.util.Calendar.getInstance().apply { timeInMillis = epochMillis }
+    val thisYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
+    val pattern = if (published.get(java.util.Calendar.YEAR) == thisYear) "MMM d" else "MMM yyyy"
+    return SimpleDateFormat(pattern, Locale.getDefault()).format(Date(epochMillis))
+}
+
+/** "45m" under an hour, then whole hours ("2h"), so the line fits with a year in the date. */
+private fun episodeLength(durationSeconds: Long): String {
+    val minutes = durationSeconds / 60
+    return if (minutes < 60) "${minutes}m" else "${(minutes + 30) / 60}h"
 }

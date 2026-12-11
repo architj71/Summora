@@ -28,6 +28,7 @@ import com.summora.app.ui.components.BrandSignOff
 import com.summora.app.ui.components.SignOffText
 import com.summora.app.ui.components.PremiumChip
 import com.summora.app.ui.components.PremiumCreatorAvatar
+import com.summora.app.ui.components.PodcastCardSize
 import com.summora.app.ui.components.PremiumPodcastCard
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -132,7 +133,7 @@ fun HomeScreen(
                                 SectionHeader("Continue Reading")
                                 LazyRow(
                                     contentPadding = PaddingValues(horizontal = 24.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(PodcastCardSize.LargeGap)
                                 ) {
                                     items(state.continueReading) { podcast ->
                                         com.summora.app.ui.components.HistoryPremiumPodcastCard(
@@ -145,35 +146,58 @@ fun HomeScreen(
                             }
                         }
 
+                        // Order: today's picks and what's new first, then ways to explore (categories
+                        // and creators together), then the classics and what's trending.
                         if (state.dailyPicks.isNotEmpty()) {
                             item {
-                                SectionHeader("Daily Picks")
+                                SectionHeader("Today's Picks")
+                                // Only two picks: they share the screen width evenly instead of scrolling.
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 24.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(PodcastCardSize.SmallGap)
+                                ) {
+                                    state.dailyPicks.forEach { podcast ->
+                                        PremiumPodcastCard(
+                                            podcast = podcast,
+                                            onClick = { onNavigateToPodcast(podcast.id) },
+                                            isLarge = false,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                    if (state.dailyPicks.size == 1) Spacer(modifier = Modifier.weight(1f))
+                                }
+                            }
+                        }
+
+                        if (state.latestPodcasts.isNotEmpty()) {
+                            item {
+                                SectionHeader("New Summaries")
                                 LazyRow(
                                     contentPadding = PaddingValues(horizontal = 24.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(PodcastCardSize.LargeGap)
                                 ) {
-                                    items(items = state.dailyPicks, key = { it.id }) { podcast ->
+                                    items(items = state.latestPodcasts, key = { it.id }) { podcast ->
                                         PremiumPodcastCard(
-                                            podcast = podcast, 
-                                            onClick = { onNavigateToPodcast(podcast.id) }, 
-                                            isLarge = false
+                                            podcast = podcast,
+                                            onClick = { onNavigateToPodcast(podcast.id) },
+                                            isLarge = true
                                         )
                                     }
                                 }
                             }
                         }
 
-                        if (state.trendingPodcasts.isNotEmpty()) {
+                        if (state.categories.isNotEmpty()) {
                             item {
-                                SectionHeader("Trending")
+                                SectionHeader("Categories")
                                 LazyRow(
                                     contentPadding = PaddingValues(horizontal = 24.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    items(items = state.trendingPodcasts, key = { it.id }) { podcast ->
-                                        PremiumPodcastCard(
-                                            podcast = podcast, 
-                                            onClick = { onNavigateToPodcast(podcast.id) }, 
+                                    items(items = state.categories, key = { it }) { category ->
+                                        PremiumChip(
+                                            text = category,
+                                            onClick = { onNavigateToCategory(category) },
                                             isLarge = true
                                         )
                                     }
@@ -198,31 +222,32 @@ fun HomeScreen(
                             }
                         }
 
-                        if (state.categories.isNotEmpty()) {
+                        if (state.mustListenPodcasts.isNotEmpty()) {
                             item {
-                                SectionHeader("Categories")
+                                SectionHeader("Must-Listen Episodes")
                                 LazyRow(
                                     contentPadding = PaddingValues(horizontal = 24.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(PodcastCardSize.LargeGap)
                                 ) {
-                                    items(items = state.categories, key = { it }) { category ->
-                                        PremiumChip(
-                                            text = category, 
-                                            onClick = { onNavigateToCategory(category) }
+                                    items(items = state.mustListenPodcasts, key = { it.id }) { podcast ->
+                                        PremiumPodcastCard(
+                                            podcast = podcast,
+                                            onClick = { onNavigateToPodcast(podcast.id) },
+                                            isLarge = true
                                         )
                                     }
                                 }
                             }
                         }
 
-                        if (state.latestPodcasts.isNotEmpty()) {
+                        if (state.trendingPodcasts.isNotEmpty()) {
                             item {
-                                SectionHeader("Latest Summaries")
+                                SectionHeader("Trending")
                                 LazyRow(
                                     contentPadding = PaddingValues(horizontal = 24.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(PodcastCardSize.SmallGap)
                                 ) {
-                                    items(items = state.latestPodcasts, key = { it.id }) { podcast ->
+                                    items(items = state.trendingPodcasts, key = { it.id }) { podcast ->
                                         PremiumPodcastCard(
                                             podcast = podcast,
                                             onClick = { onNavigateToPodcast(podcast.id) },
