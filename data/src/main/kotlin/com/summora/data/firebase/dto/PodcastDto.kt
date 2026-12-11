@@ -26,6 +26,8 @@ data class PodcastDto(
     val summaryStatus: String = "PENDING",
     val searchTerms: List<String> = emptyList(),
     val isTrending: Boolean = false,
+    /** Set by the backend when the podcast falls outside its creator's latest-N limit. */
+    val archived: Boolean = false,
 )
 
 data class ImportantQuoteDto(

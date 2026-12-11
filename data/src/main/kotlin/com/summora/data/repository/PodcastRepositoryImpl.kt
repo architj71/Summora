@@ -106,6 +106,12 @@ class PodcastRepositoryImpl @Inject constructor(
             mockCall = { mockDataSource.observeLatestPodcasts() }
         )
 
+    override fun observeFeaturedPodcasts(): Flow<AppResult<List<Podcast>>> =
+        executeWithStrategy(
+            remoteCall = { remoteDataSource.observeFeaturedPodcasts() },
+            mockCall = { mockDataSource.observeFeaturedPodcasts() }
+        )
+
     override fun getTranscriptChunks(podcastId: String): Flow<AppResult<List<String>>> =
         executeWithStrategy(
             remoteCall = { remoteDataSource.getTranscriptChunks(podcastId) },

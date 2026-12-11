@@ -36,6 +36,14 @@ internal fun CreatorDto.toCreator(id: String): Creator? {
 internal fun DocumentSnapshot.toPodcast(): Podcast? =
     toObject(PodcastDto::class.java)?.toPodcast(id)
 
+/**
+ * For lists (Home, creator pages, search): skips podcasts the backend archived once a creator
+ * passed the per-creator limit. A podcast's own page still uses [toPodcast], so archived
+ * summaries keep opening from Saved and History.
+ */
+internal fun DocumentSnapshot.toListedPodcast(): Podcast? =
+    if (getBoolean("archived") == true) null else toPodcast()
+
 /** Maps a podcast from its document fields; also used for search index entries. */
 internal fun PodcastDto.toPodcast(id: String): Podcast? {
     val dto = this

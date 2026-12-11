@@ -7,6 +7,7 @@ import com.summora.core.common.AppResult
 import com.summora.core.common.map
 import com.summora.core.model.Podcast
 import com.summora.data.firebase.FirestorePaths
+import com.summora.data.firebase.mapper.toListedPodcast
 import com.summora.data.firebase.mapper.toPodcast
 import com.summora.data.firebase.toAppError
 import kotlinx.coroutines.channels.awaitClose
@@ -14,6 +15,12 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import com.summora.data.firebase.dto.FeedDto
+import com.summora.data.firebase.dto.SearchIndexPodcastDto
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.tasks.await
 import java.util.Locale
 import javax.inject.Inject
@@ -44,6 +51,21 @@ class RemotePodcastDataSource @Inject constructor(
         limit: Int,
         lastVisibleMillis: Long?
     ): AppResult<List<Podcast>> {
+        // The creator's feed (1 small read) has all their browsable podcasts as cards. The first
+        // page re-reads it so it's fresh; later pages are served from that copy.
+        val feed = if (lastVisibleMillis == null) {
+            loadCreatorFeed(creatorId)?.also { creatorFeeds[creatorId] = it }
+        } else {
+            creatorFeeds[creatorId]
+        }
+        if (feed != null) {
+            val page = feed
+                .filter { lastVisibleMillis == null || it.publishedAtEpochMillis < lastVisibleMillis }
+                .take(limit)
+            return AppResult.Success(page)
+        }
+
+        // No feed yet (backend hasn't written it) or it couldn't be read: query the podcasts.
         return try {
             var query = firestore.collection(FirestorePaths.PODCASTS)
                 .whereEqualTo("creatorId", creatorId)
@@ -60,7 +82,7 @@ class RemotePodcastDataSource @Inject constructor(
             }
 
             val snapshot = query.get().await()
-            val podcasts = snapshot.documents.mapNotNull { it.toPodcast() }
+            val podcasts = snapshot.documents.mapNotNull { it.toListedPodcast() }
             AppResult.Success(podcasts)
         } catch (e: Exception) {
             AppResult.Failure(e.toAppError())
@@ -125,8 +147,9 @@ class RemotePodcastDataSource @Inject constructor(
             }.thenByDescending { it.publishedAtEpochMillis }
         )
 
-    override fun observeTrendingPodcasts(): Flow<AppResult<List<Podcast>>> = observeQuery(
-        firestore.collection(FirestorePaths.PODCASTS)
+    override fun observeTrendingPodcasts(): Flow<AppResult<List<Podcast>>> = observeHomeFeed(
+        pick = { it.trending },
+        fallback = firestore.collection(FirestorePaths.PODCASTS)
             .whereEqualTo("isTrending", true)
             .limit(10)
     )
@@ -136,11 +159,78 @@ class RemotePodcastDataSource @Inject constructor(
             .limit(2) // Fallback or basic implementation
     )
 
-    override fun observeLatestPodcasts(): Flow<AppResult<List<Podcast>>> = observeQuery(
-        firestore.collection(FirestorePaths.PODCASTS)
+    override fun observeLatestPodcasts(): Flow<AppResult<List<Podcast>>> = observeHomeFeed(
+        pick = { it.latest },
+        fallback = firestore.collection(FirestorePaths.PODCASTS)
             .orderBy("publishedAt", Query.Direction.DESCENDING)
             .limit(10)
     )
+
+    override fun observeFeaturedPodcasts(): Flow<AppResult<List<Podcast>>> = observeHomeFeed(
+        pick = { it.featured },
+        fallback = firestore.collection(FirestorePaths.PODCASTS)
+            .whereEqualTo("featured", true)
+            .limit(20)
+    )
+
+    /** Creator feeds read this session, for paging through a creator's list without re-reading. */
+    private val creatorFeeds = ConcurrentHashMap<String, List<Podcast>>()
+
+    /**
+     * Home lists come from search_index/home: one small document of card fields, updated live,
+     * instead of 10 full podcast documents per list. Falls back to [fallback] while the feed
+     * is missing, unreadable or a version this app doesn't know.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun observeHomeFeed(
+        pick: (FeedDto) -> List<SearchIndexPodcastDto>,
+        fallback: Query,
+    ): Flow<AppResult<List<Podcast>>> =
+        observeFeed(FirestorePaths.HOME_FEED)
+            .distinctUntilChanged()
+            .flatMapLatest { feed ->
+                if (feed == null) observeQuery(fallback) else flowOf(AppResult.Success(pick(feed).toPodcasts()))
+            }
+
+    /** Emits the feed document, or null when it's missing, unreadable or an unknown version. */
+    private fun observeFeed(documentId: String): Flow<FeedDto?> = callbackFlow {
+        val registration = firestore.collection(FirestorePaths.SEARCH_INDEX)
+            .document(documentId)
+            .addSnapshotListener { snapshot, error ->
+                val feed = if (error == null && snapshot?.exists() == true) {
+                    runCatching { snapshot.toObject(FeedDto::class.java) }.getOrNull()
+                        ?.takeIf { it.version == FirestorePaths.FEED_VERSION }
+                } else {
+                    null
+                }
+                trySend(feed)
+            }
+        awaitClose { registration.remove() }
+    }
+
+    private suspend fun loadCreatorFeed(creatorId: String): List<Podcast>? = try {
+        val snapshot = firestore.collection(FirestorePaths.SEARCH_INDEX)
+            .document(FirestorePaths.CREATOR_FEED_PREFIX + creatorId)
+            .get()
+            .await()
+        if (snapshot.exists()) {
+            snapshot.toObject(FeedDto::class.java)
+                ?.takeIf { it.version == FirestorePaths.FEED_VERSION }
+                ?.podcasts
+                ?.toPodcasts()
+        } else {
+            null
+        }
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        android.util.Log.w("RemoteDataSource", "Creator feed unavailable, querying podcasts instead", e)
+        null
+    }
+
+    private fun List<SearchIndexPodcastDto>.toPodcasts(): List<Podcast> =
+        filterNot { it.data.archived }
+            .mapNotNull { entry -> entry.id.takeIf(String::isNotBlank)?.let { entry.data.toPodcast(it) } }
 
     private fun observeQuery(query: Query): Flow<AppResult<List<Podcast>>> = callbackFlow {
         android.util.Log.d("RemoteDataSource", "Starting to observe query: ${query}")
@@ -156,7 +246,7 @@ class RemotePodcastDataSource @Inject constructor(
                 }
                 else -> {
                     android.util.Log.d("RemoteDataSource", "Received snapshot with ${snapshot.documents.size} documents")
-                    val mapped = snapshot.documents.mapNotNull { it.toPodcast() }
+                    val mapped = snapshot.documents.mapNotNull { it.toListedPodcast() }
                     android.util.Log.d("RemoteDataSource", "Mapped to ${mapped.size} Podcast objects")
                     trySend(AppResult.Success(mapped))
                 }

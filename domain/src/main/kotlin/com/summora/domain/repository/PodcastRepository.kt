@@ -12,5 +12,7 @@ interface PodcastRepository {
     fun observeTrendingPodcasts(): Flow<AppResult<List<Podcast>>>
     fun observeContinueReading(): Flow<AppResult<List<Podcast>>>
     fun observeLatestPodcasts(): Flow<AppResult<List<Podcast>>>
+    /** Hand-picked landmark episodes for Home's Must-Listen row. */
+    fun observeFeaturedPodcasts(): Flow<AppResult<List<Podcast>>>
     fun getTranscriptChunks(podcastId: String): Flow<AppResult<List<String>>>
 }

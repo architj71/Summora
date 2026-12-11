@@ -48,6 +48,10 @@ class MockPodcastDataSource @Inject constructor() : PodcastDataSource {
         emit(AppResult.Success(dummyPodcasts.sortedByDescending { it.publishedAtEpochMillis }))
     }
 
+    override fun observeFeaturedPodcasts(): Flow<AppResult<List<Podcast>>> = flow {
+        emit(AppResult.Success(emptyList()))
+    }
+
     override fun getTranscriptChunks(podcastId: String): Flow<AppResult<List<String>>> = flow {
         emit(AppResult.Success(listOf("This is a mock chunk of transcript text.", "Another mock chunk goes here.")))
     }

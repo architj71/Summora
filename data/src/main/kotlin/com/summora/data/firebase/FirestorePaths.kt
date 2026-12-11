@@ -15,6 +15,11 @@ internal object FirestorePaths {
     /** Must match SEARCH_INDEX_VERSION in backend/firestore_service.py. */
     const val SEARCH_INDEX_VERSION = 1L
 
+    /** Small card feeds in the search_index collection. Must match FEED_VERSION in the backend. */
+    const val HOME_FEED = "home"
+    const val CREATOR_FEED_PREFIX = "creator_"
+    const val FEED_VERSION = 1L
+
     /** Runtime app settings. app_config/gemini holds the Gemini API keys (field `keys`). */
     const val APP_CONFIG = "app_config"
     const val APP_CONFIG_GEMINI = "gemini"
